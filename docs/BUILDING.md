@@ -60,7 +60,11 @@ You already run Quartus in WSL, so this follows the same pattern.
    ```
 6. **The framework's other needs:** Python 3.12+ (`sudo apt install python3.12
    python3.12-venv`, or use `uv`/`pyenv`), `git`, and `curl`. Mill downloads
-   its own JDK.
+   its own JDK for Chisel, but since framework v1.1.0 (Mill 1.4.1) the Mill
+   launcher itself needs **glibc 2.43** for its native build. On older
+   systems, Ubuntu 24.04 included, it falls back to the JVM build and stops
+   with `exec: java: not found` unless a Java runtime is installed:
+   `sudo apt install openjdk-21-jre-headless`.
 7. **Building from a Windows checkout** (`/mnt/c/...`): mount Windows drives
    with Linux permissions, or the `mill` launcher cannot `chmod` its files.
    In `/etc/wsl.conf`:
@@ -96,8 +100,9 @@ reports for review:
 * `*.runs/impl_1/*_timing_summary_routed.rpt`: look for `WNS` ≥ 0 and read the
   I/O section for the SDRAM/SRAM constraints in `rtl/gamebub/maclc.xdc`.
 
-The current build uses 127 of 135 BRAM36 and meets timing (WNS +0.56 ns,
-WHS +0.036 ns).
+Release 0.1.0 used 127 of 135 BRAM36 and met timing (WNS +0.56 ns,
+WHS +0.036 ns). The on-demand disk cache in `gb_blockdev` adds one BRAM36
+(its write buffer is in LUTs).
 
 To publish a build, zip `core.json`, `files.json`, `settings.json` and the
 `.bit` under `cores/danifunker.MacLC/` (never the ROM) as
@@ -105,8 +110,9 @@ To publish a build, zip `core.json`, `files.json`, `settings.json` and the
 
 ## 3. Put it on the Game Bub
 
-The Game Bub needs firmware **v1.1-beta2 or later** to run cores from the
-card. On a FAT32 microSD card with an MBR partition table:
+The Game Bub needs firmware **v1.1.0 or later**: the core reads and writes
+its disks with the on-demand file commands of framework v1.1.0
+(`core.json` sets `min_firmware`). On a FAT32 microSD card with an MBR partition table:
 
 ```
 /cores/danifunker.MacLC/
@@ -118,15 +124,16 @@ card. On a FAT32 microSD card with an MBR partition table:
 ```
 
 Disk images go anywhere on the card; the core asks for them when it starts:
-* **Hard Disk**: `.hda`/`.img`/`.vhd`, at most **19,398,656 bytes** (18.5 MiB;
-  see PORT_PLAN.md §2b). A PRAM file `<diskname>.nvr` is created next to it.
-  The firmware always asks for one; for floppy-only use pick a small
-  placeholder image.
+* **Hard Disk**: `.hda`/`.img`/`.vhd`, any size up to FAT32's 4 GiB file
+  limit. A PRAM file `<diskname>.nvr` is created next to it. The firmware
+  always asks for one; for floppy-only use pick a small placeholder image.
 * **Floppy Disk**: `.dsk`/`.image` (raw or DiskCopy 4.2), up to 1.44 MB.
   "Floppy Writes" must be on before the Mac can write to it.
 
-Changes to disks are saved back to the card **when you exit the core
-normally**. Turning the device off while the Mac runs loses them.
+Both disks are `on_demand` files: the core reads and writes sectors on the
+card while the Mac runs, and asks the firmware to flush after a quarter of
+a second without disk activity. PRAM is still copied in at start and saved
+**when you exit the core normally**.
 
 ### Controls (from the Pocket port)
 | Button | Mouse mode | Keyboard mode |
@@ -142,14 +149,22 @@ normally**. Turning the device off while the Mac runs loses them.
 
 ```bash
 scripts/lint.sh                      # whole design, ~10 s
+sim/run_blockdev_tb.sh               # on-demand disks, seconds (+host_be, +no_floppy)
 sim/run_tb.sh +frames=450 +dump=50   # boot the Mac, ~8 min; frames in sim_out/
 python3 scripts/ppm2png.py sim_out/frame_0450.ppm
 ```
 
 The testbench (`sim/tb_gamebub.sv`) stands in for the Game Bub MCU. It loads
-the ROM through the real host protocol, sends SetupComplete and CoreRun, and
-records what the framework would put on screen. See its header for plusargs
-(`+hd=`, `+floppy=`, `+host_be`, ...).
+the ROM through the real host protocol, sends SetupComplete and CoreRun,
+serves the disk images through the on-demand file commands
+(`sim/mcu_ondemand.svh`; the images are opened read-only and the Mac's
+writes kept in memory), and records what the framework would put on
+screen. See its header for plusargs (`+hd=`, `+floppy=`, `+host_be`,
+`+od_trace`, ...). `sim/tb_blockdev.sv` checks the disk path alone, byte by
+byte, in both host byte orders.
+
+`scripts/lint.sh` waives `PROCASSINIT`, which Verilator 5.032 does not know
+yet: on 5.032, drop that waiver when running it by hand.
 
 ## 5. Debugging on hardware
 

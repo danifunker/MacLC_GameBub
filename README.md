@@ -2,20 +2,21 @@
 
 A port of the [MiSTer Macintosh LC core](https://github.com/danifunker/MacLC_MiSTer) to
 [Game Bub](https://gamebub.net/), using the Game Bub Core Framework
-(v1.1-beta, in `framework/` as a git submodule — never edited here).
+(v1.1.0, in `framework/` as a git submodule — never edited here).
 
-**Status: early alpha, runs on hardware.** On a Game Bub rev 4 the core
-boots System 7.1 from a floppy or a hard disk image, with colour, the
-startup chime and sound, and saves disk and PRAM changes back to the card.
-It is held back mostly by what the framework and firmware can do today
-(see [Limits](#limits)). See [docs/PORT_PLAN.md](docs/PORT_PLAN.md) for the
+**Status: early alpha.** Release 0.1.0 runs on a Game Bub rev 4: it boots
+System 7.1 from a floppy or a hard disk image, with colour, the startup
+chime and sound. This branch moves to framework v1.1.0, which reads and
+writes the disk images on the card as the Mac uses them, so hard disks can
+be any size. That part is verified in simulation only, not yet on hardware.
+See [Limits](#limits) for what the framework and firmware still rule out. See [docs/PORT_PLAN.md](docs/PORT_PLAN.md) for the
 details and [docs/BUILDING.md](docs/BUILDING.md) to build it yourself.
 
 ## Try it
 
 You need:
-* a **Game Bub rev 4** with firmware **v1.1-beta2 or later** (older firmware
-  does not list cores on the SD card);
+* a **Game Bub rev 4** with firmware **v1.1.0 or later** (`core.json` says
+  so; older firmware cannot serve the disks on demand);
 * a **FAT32 microSD card with an MBR** partition table;
 * a **Mac LC ROM** (512 KiB, the same file as MiSTer's `boot0.rom`). It is
   Apple's copyrighted code and is not included;
@@ -29,14 +30,15 @@ You need:
    first, then a floppy. A bootable floppy boots before the hard disk.
 
 Disks:
-* **Hard disk** (`.hda`/`.img`/`.vhd`): at most **19,398,656 bytes**
-  (18.5 MiB). The firmware insists on a hard disk, so for floppy-only use
-  pick any small placeholder image. A PRAM file `<diskname>.nvr` is created
-  next to it.
+* **Hard disk** (`.hda`/`.img`/`.vhd`): any size up to FAT32's 4 GiB file
+  limit. The firmware insists on a hard disk, so for floppy-only use pick
+  any small placeholder image. A PRAM file `<diskname>.nvr` is created next
+  to it.
 * **Floppy** (`.dsk`/`.image`, raw or DiskCopy 4.2): up to 1.44 MB. Turn on
   **Floppy Writes** in the settings before the Mac writes to it.
-* Changes are saved back to the card **when you exit the core normally**.
-  Turning the Game Bub off while the Mac runs loses them.
+* Disk writes go to the card **as the Mac makes them**, and are flushed once
+  the disks have been idle for a quarter of a second. PRAM (the Mac's
+  settings and clock) is still saved only when you exit the core normally.
 * Apple HD SC Setup refuses the emulated drive. Format new disks with Lido,
   or start from a prepared image.
 
@@ -56,12 +58,11 @@ keyboard mode, Floppy Writes, Restart Mac, Interrupt (MacsBug), Reset PRAM.
 
 ## Limits
 
-These come from the framework v1.1-beta and firmware v1.1-beta2, not from
-the FPGA:
-* Every file is copied whole into the 32 MiB SDRAM at start and back at
-  exit; there is no random-access file I/O. That caps the hard disk at
-  18.5 MiB, rules out CD-ROM, and means no disk swaps while the Mac runs.
-* Only one of rev 4's two SDRAM chips is usable.
+These come from the framework (v1.1.0) and firmware, not from the FPGA:
+* The disks are chosen when the core starts; there are no disk swaps while
+  the Mac runs.
+* No CD-ROM yet. Framework v1.1.0 makes it possible (the images no longer
+  have to fit in memory), but the core does not implement it yet.
 * Video is 512×384 (the 12" RGB monitor) at 9 bits per pixel, dithered,
   because the framework frame buffer lives in block RAM.
 * No keyboard or mouse: the 12 buttons are mapped as above.
@@ -80,7 +81,7 @@ found along the way, written to be filed upstream.
 | `rtl/maclc/` | The Mac itself, **imported** from the MiSTer core by `scripts/import_maclc.py`; never edit by hand |
 | `metadata/` | `core.json`, `files.json`, `settings.json` for the SD card |
 | `releases/` | Built cores, ready to unzip onto the SD card |
-| `sim/` | Verilator testbench (`tb_gamebub.sv`), Xilinx primitive stubs, Verilog CPU for simulation |
+| `sim/` | Verilator testbenches (`tb_gamebub.sv` boots the core; `tb_blockdev.sv` checks the on-demand disks), a model of the MCU's file commands, Xilinx primitive stubs, Verilog CPU for simulation |
 | `scripts/` | `import_maclc.py`, `lint.sh`, `ppm2png.py`; `debug/` has the JTAG/ILA tooling |
 
 ## Quick start (developers)
@@ -88,6 +89,7 @@ found along the way, written to be filed upstream.
 ```bash
 git submodule update --init
 scripts/lint.sh                         # Verilator lint, any OS
+sim/run_blockdev_tb.sh                  # on-demand disk checks, seconds
 sim/run_tb.sh +frames=450 +dump=50      # boot in simulation (sim_out/)
 ./mill root.buildCore --target gamebub_rev4   # bitstream; needs Vivado (Linux/WSL)
 ```
@@ -98,7 +100,8 @@ sim/run_tb.sh +frames=450 +dump=50      # boot in simulation (sim_out/)
 MiSTer Macintosh LC core, based on Sorgelig's MacPlus core and Plus Too. Its
 files are GPL-2.0-or-later and GPL-3.0-or-later, and the TG68K CPU is
 LGPL-3.0-or-later, so the core as a whole is GPL-3.0-or-later. The Game Bub
-framework is used unmodified under CERN-OHL-W-2.0 (see `framework/LICENSE`).
+framework is used unmodified, under CERN-OHL-W-2.0; since v1.1.0 its
+licence (`framework/LICENSE`) also offers GPL-2.0-or-later.
 The release bitstreams contain both; their source is this repository and
 the pinned framework submodule.
 

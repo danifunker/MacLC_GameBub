@@ -278,16 +278,27 @@ must agree):
 | `0x000000`–`0x9FFFFF` | RAM (10 MB) |
 | `0xA00000` | ROM (512 KiB) |
 | `0xA80000` | PRAM |
-| `0xA90000` | floppy file (≤ `0x170000`) |
 | `0xC00000` | floppy controller's copy (≤ 1,474,560) |
-| `0xD80000`–`0x1FFFFFF` | hard disk (≤ `0x1280000`) |
+| `0xD80000`–`0x1FFFFFF` | free (was the hard disk before v1.1.0) |
+
+### Framework v1.1.0 (branch `framework-v1.1.0`)
+- Framework pinned at v1.1.0 (`ea5a519`): `InputV0` is now `InputBasicV0`,
+  `core.json` sets `min_firmware` 1.1.0, the Mill launcher is 1.4.1.
+- The hard disk and floppy are `on_demand` files. `gb_blockdev` serves
+  them with the new core->host commands (FileGetSize at each mount,
+  FileRead of up to 8 sectors into a block-RAM read cache, FileWrite per
+  sector, FileFlush after ~0.25 s idle); `gb_host` maps the sector buffer
+  at `0x2000_0000` and the command registers at `0xF000_1000`. Hard disks
+  have no size limit beyond FAT32's; writes reach the card while the Mac
+  runs. PRAM is still preloaded.
+- Verified in simulation (`sim/tb_blockdev.sv`, both host byte orders, and
+  whole-core boots); **not yet on hardware**. The byte packing of on-demand
+  transfers is assumed to match the preload's (the docs do not say).
 
 ### Next
-1. **Larger disks and CD-ROM** need random-access file I/O between core and
-   MCU, which firmware 1.1.0-beta2 does not have: an upstream request
-   (FRAMEWORK_ISSUES.md #6), or a fork of the open-source firmware
-   (github.com/elipsitz/gamebub). The second SDRAM chip (#7) would add
-   32 MiB of hard disk in the meantime.
-2. File the FRAMEWORK_ISSUES.md items upstream.
+1. Build and try the v1.1.0 branch on hardware with firmware v1.1.0.
+2. CD-ROM: the MiSTer core's CD target (slot 4) can now be served the same
+   way, since images no longer have to fit in SDRAM.
+3. File the remaining FRAMEWORK_ISSUES.md items upstream.
 3. Optional user-selected files cannot be skipped (#8): until fixed, users
    need a placeholder hard disk image for floppy-only use.

@@ -6,8 +6,11 @@
 //     NotifyFocus, FileWrite/ReadStart/End) and its parameter/result
 //     registers at 0xF000_0000;
 //   * the settings registers written from settings.json (0x0000_0xxx);
-//   * a window onto the SDRAM through which the MCU loads every file from
-//     files.json and reads the writable ones back at core exit.
+//   * a window onto the SDRAM through which the MCU loads the preloaded
+//     files from files.json (ROM, PRAM) and reads PRAM back at core exit;
+//   * the core->host command registers (0xF000_1000) and a window onto
+//     gb_blockdev's sector buffer, through which the MCU serves the
+//     on-demand disks (FileGetSize/FileRead/FileWrite/FileFlush).
 //
 // HOST MEMORY MAP (byte addresses, 32-bit accesses)
 //   0x0000_0100..0x0000_02FF  settings (see SETTINGS below)
@@ -16,12 +19,12 @@
 //       0x10A0_0000  ROM       512 KiB   (Mac SDRAM word $500000, fixed by
 //                                         addrController_top)
 //       0x10A8_0000  PRAM      512 B     (word $540000, a gap in the map)
-//       0x10A9_0000  Floppy    <= 1.44 MiB (word $548000, same gap)
-//                    (word $600000: the floppy controller's own copy)
-//       0x10D8_0000  Hard disk <= 18.5 MiB (word $6C0000, to the top)
+//     The hard disk and floppy are on_demand files: not in SDRAM.
+//     (word $600000: the floppy controller's own copy of the floppy)
+//   0x2000_0000..0x2000_1FFF  gb_blockdev's sector buffer (2048 words): the
+//                             FileRead destination and FileWrite source
 //   0xF000_0000..0xF000_001C  host->core command opcode/params/results
-//   0xF000_1000..             core->host command registers (unused: v1.1
-//                             defines no core->host commands)
+//   0xF000_1000..0xF000_101C  core->host command opcode/params/results
 //
 // FILE BYTE ORDER. The MCU packs four file bytes into each 32-bit word, in
 // an order the documentation does not state. The window therefore stores
@@ -32,7 +35,8 @@
 //   * the CPU reads the ROM straight from SDRAM as big-endian words, so a
 //     little-endian host's ROM is rewritten in place once after setup
 //     (the "ROM fixup", ~130 ms);
-//   * gb_blockdev unpacks disk images in the detected order (host_le).
+//   * gb_blockdev packs and unpacks disk sectors in the detected order
+//     (host_le); on-demand transfers are assumed to pack like the preload.
 // ============================================================================
 `default_nettype none
 
@@ -82,8 +86,21 @@ module gb_host #(
 	output reg   [3:0] file_present,
 	output wire [127:0] file_size_flat,  // {size[3], size[2], size[1], size[0]}
 
+	// ---- core->host command registers (gb_blockdev) ----
+	input  wire         cc_load,         // pulse: take cc_params
+	input  wire [191:0] cc_params,       // {p5, p4, p3, p2, p1, opcode}
+	output wire  [95:0] cc_results,      // 0xF000_1000..08
+
+	// ---- gb_blockdev's sector buffer, host port ----
+	output wire        buf_en,
+	output wire        buf_we,
+	output wire [10:0] buf_addr,
+	output wire [31:0] buf_wdata,
+	input  wire [31:0] buf_rdata,
+
 	// ---- debug ----
 	input  wire [31:0] dbg_blockdev,
+	input  wire [31:0] dbg_blockdev_cc,
 	output wire [31:0] dbg_state,
 	output wire [31:0] dbg_rom_word
 );
@@ -231,12 +248,27 @@ module gb_host #(
 	//     after it (blockdev mounts, the ROM fixup) see whole files.
 	// ---------------------------------------------------------------------
 	wire        is_sdram = (mem_address[31:28] == 4'h1);
+	wire        is_buf   = (mem_address[31:13] == 19'h10000);   // 0x2000_0000..1FFF
 	wire        is_cmd   = (mem_address[31:12] == 20'hF0000) && (mem_address[11:5] == 7'd0);
+	wire        is_ccmd  = (mem_address[31:12] == 20'hF0001) && (mem_address[11:5] == 7'd0);
 	wire        is_local = (mem_address[31:12] == 20'h00000);
 	wire [11:0] loc      = mem_address[11:0];
 
-	localparam [1:0] MS_IDLE = 2'd0, MS_RD = 2'd1, MS_DONE = 2'd2;
+	localparam [1:0] MS_IDLE = 2'd0, MS_RD = 2'd1, MS_DONE = 2'd2, MS_BUF = 2'd3;
 	reg  [1:0]  ms = MS_IDLE;
+
+	// Sector buffer: block RAM, so a read is one cycle (MS_BUF) and a write
+	// is done at once. The MCU only touches it while gb_blockdev waits on a
+	// FileRead/FileWrite, so the two ports never collide.
+	assign buf_en    = (ms == MS_IDLE) && mem_enable && !mem_done && is_buf && !reset;
+	assign buf_we    = mem_write;
+	assign buf_addr  = mem_address[12:2];
+	assign buf_wdata = mem_dataWrite;
+
+	// Core->host command registers: gb_blockdev loads the opcode and
+	// parameters, the MCU reads them and writes the results over them.
+	reg  [31:0] cc_reg [0:7];
+	assign cc_results = {cc_reg[2], cc_reg[1], cc_reg[0]};
 	reg  [22:0] rd_addr;             // 32-bit word address of the pending read
 
 	// Write queue: {32-bit word address, data}, block RAM, registered read.
@@ -292,6 +324,7 @@ module gb_host #(
 			12'h818:          local_read = file_size[2];
 			12'h81C:          local_read = file_size[3];
 			12'h820:          local_read = dbg_blockdev;
+			12'h824:          local_read = dbg_blockdev_cc;
 			default:          local_read = 32'd0;
 		endcase
 	endfunction
@@ -348,12 +381,21 @@ module gb_host #(
 			act_wipe_cnt   <= 8'd0;
 			for (i = 0; i < 4; i = i + 1) file_size[i] <= 32'd0;
 			for (i = 0; i < 8; i = i + 1) cmd_reg[i]   <= 32'd0;
+			for (i = 0; i < 8; i = i + 1) cc_reg[i]    <= 32'd0;
 		end else begin
 			mem_done  <= 1'b0;
 			mount_req <= 1'b0;
 			if (act_reset_cnt != 0) act_reset_cnt <= act_reset_cnt - 8'd1;
 			if (act_nmi_cnt   != 0) act_nmi_cnt   <= act_nmi_cnt   - 8'd1;
 			if (act_wipe_cnt  != 0) act_wipe_cnt  <= act_wipe_cnt  - 8'd1;
+
+			// The MCU's own writes below win (it only writes once it has
+			// seen the request, which comes a cycle after the load).
+			if (cc_load) begin
+				for (i = 0; i < 6; i = i + 1) cc_reg[i] <= cc_params[i*32 +: 32];
+				cc_reg[6] <= 32'd0;
+				cc_reg[7] <= 32'd0;
+			end
 
 			// ---- host memory transactions ----
 			// !mem_done: the framework's SPI receiver keeps `enable` high for
@@ -379,10 +421,16 @@ module gb_host #(
 						rd_addr <= mem_address[24:2];
 						ms      <= MS_RD;
 					end
+				end else if (is_buf) begin
+					// buf_en is high this cycle: a write is in, a read's
+					// data comes next cycle.
+					ms <= mem_write ? MS_DONE : MS_BUF;
 				end else begin
 					if (mem_write) begin
 						if (is_cmd)
 							cmd_reg[mem_address[4:2]] <= mem_dataWrite;
+						else if (is_ccmd)
+							cc_reg[mem_address[4:2]] <= mem_dataWrite;
 						else if (is_local) case (loc)
 							// Actions count only while the Mac runs: settings are
 							// also written during setup, and a replayed "Reset
@@ -399,6 +447,7 @@ module gb_host #(
 						endcase
 					end else begin
 						mem_dataRead <= is_cmd   ? cmd_reg[mem_address[4:2]] :
+						                is_ccmd  ? cc_reg[mem_address[4:2]] :
 						                is_local ? local_read(loc) : 32'd0;
 					end
 					ms <= MS_DONE;
@@ -424,11 +473,14 @@ module gb_host #(
 					if (e != E_IDLE && !e_write) e_discard <= 1'b1;
 				end
 			end
+			MS_BUF: begin
+				mem_dataRead <= buf_rdata;
+				ms           <= MS_DONE;
+			end
 			MS_DONE: begin
 				mem_done <= 1'b1;
 				ms       <= MS_IDLE;
 			end
-			default: ms <= MS_IDLE;
 			endcase
 
 			// ---- SDRAM engine: drain wq first, otherwise read ahead ----

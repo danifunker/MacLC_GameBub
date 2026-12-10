@@ -29,10 +29,16 @@ environment. Don't redo work listed as done below.
 3. A new release: bump `metadata/core.json` version, zip per BUILDING.md §2
    into `releases/`, never include the ROM.
 
+## Framework v1.1.0 (branch `framework-v1.1.0`, December 2026)
+Hard disk and floppy are `on_demand` files served by `gb_blockdev` through
+the core->host file commands (see PORT_PLAN.md "Framework v1.1.0"). Verified
+in simulation, not yet on hardware; needs firmware v1.1.0. This supersedes
+next step 1 above.
+
 ## SDRAM map (bytes, 32 MiB; keep gb_blockdev.sv, gb_host.sv, files.json in step)
 RAM 0x000000-0x9FFFFF (10 MB) | ROM 0xA00000 (512 KiB, fixed) | PRAM 0xA80000 |
-floppy file 0xA90000 (<= 0x170000) | floppy controller's copy 0xC00000
-(<= 1,474,560) | hard disk 0xD80000-0x1FFFFFF (max 0x1280000).
+floppy controller's copy 0xC00000 (<= 1,474,560) | 0xD80000-0x1FFFFFF free.
+The disks are not in SDRAM (on demand).
 
 ## How things are done here
 - Build (WSL, ~45 min): `wsl.exe -d Ubuntu-24.04 --exec bash -lc 'source ~/atrixdev/2025.2/Vivado/settings64.sh && cd /mnt/c/repos/MacLC_GameBub && ./mill root.buildCore --target gamebub_rev4 > build/buildCore-gamebub_rev4.log 2>&1; echo BUILD_EXIT=$? >> build/buildCore-gamebub_rev4.log'`
@@ -54,8 +60,10 @@ floppy file 0xA90000 (<= 0x170000) | floppy controller's copy 0xC00000
 ## Hard-won facts
 - Firmware SPI rates are 40/20/16/10 MHz: `max_transfer_speed` < 5000 panics it.
   The core must take a 32-bit word per 800 ns and answer reads within ~2 words.
-- Framework ILI9806E: display clock must keep the line <= 612 clocks (sign bug).
-- `common.xdc` needs the core's display MMCM net named `clk_dpi`.
+- Framework ILI9806E: display clock must keep the line <= 612 clocks (sign
+  bug; fixed in framework v1.1.0).
+- `common.xdc` needs the core's display MMCM net named `clk_dpi` (no longer
+  needed from framework v1.1.0).
 - The firmware forces a pick for file 0 (hard disk); `mac/Blank HD 400K.hda`
   is the placeholder for floppy-only use. A bootable floppy boots before the HD.
 - Apple HD SC Setup refuses the emulated drive ("MiSTer  VIRTUAL DISK"); use

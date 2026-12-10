@@ -9,7 +9,11 @@
 //     SpiReceiverFifo.scala drives it (enable held until done; the request
 //     is popped on the edge that sees done) and the command handshake;
 //   * the MCU's core-load sequence from docs.gamebub.net: FileWriteStart /
-//     words / FileWriteEnd per file, SetupComplete, CoreRun;
+//     words / FileWriteEnd per preloaded file (ROM, PRAM), SetupComplete,
+//     CoreRun;
+//   * the MCU's side of the core->host file commands for the on-demand
+//     hard disk and floppy (sim/mcu_ondemand.svh; images are never written,
+//     the Mac's writes go to an overlay);
 //   * a W9825G6KH SDRAM (CAS latency 2, single-word bursts) and the
 //     IS61WV25616 async SRAM;
 //   * the framework's frame capture: pixels on video_dataEnable, rows on
@@ -17,8 +21,10 @@
 //
 // Plusargs:
 //   +rom=<file>     Mac LC ROM (default ../MacLC_MiSTer/releases/boot0.rom)
-//   +hd=<file>      hard disk image (optional)
+//   +hd=<file>      hard disk image (optional; any size)
 //   +floppy=<file>  floppy image (optional)
+//   +od_latency_us=<n>  host latency per on-demand command (default 50)
+//   +od_trace       print every on-demand command
 //   +nvr=<file>     PRAM image (optional; otherwise 512 x 0xFF like the MCU)
 //   +host_be        pack file bytes big-endian (default: little-endian)
 //   +ram=2|10       memory setting (default: the core's default, 10 MB)
@@ -99,10 +105,10 @@ module tb_gamebub;
 		.host_commandHost_busy    (c_busy),
 		.host_commandHost_done    (c_done),
 		.host_commandHost_error   (c_error),
-		.host_commandCore_request (),
-		.host_commandCore_busy    (1'b0),
-		.host_commandCore_done    (1'b0),
-		.host_commandCore_error   (1'b0),
+		.host_commandCore_request (c2_req),
+		.host_commandCore_busy    (c2_busy),
+		.host_commandCore_done    (c2_done),
+		.host_commandCore_error   (c2_error),
 		.input_buttons_a          (1'b0),
 		.input_buttons_b          (1'b0),
 		.input_buttons_x          (1'b0),
@@ -161,13 +167,15 @@ module tb_gamebub;
 	function [23:0] sd_word(input [1:0] ba, input [12:0] row, input [8:0] col);
 		sd_word = {row[12], col[8], ba, row[11:0], col[7:0]};
 	endfunction
+	// (a wire, not a function call in the NBA target: Verilator 5.032 crashes on that)
+	wire [23:0] sd_cmd_word = sd_word(sd_ba, open_row[sd_ba], sd_a[8:0]);
 	always @(posedge sd_clk) begin
 		case (sd_cmd)
 			4'b0011: open_row[sd_ba] <= sd_a;                                  // ACTIVE
-			4'b0101: begin rd_addr_q <= sd_word(sd_ba, open_row[sd_ba], sd_a[8:0]); rd_lat <= 2'd2; end  // READ
+			4'b0101: begin rd_addr_q <= sd_cmd_word; rd_lat <= 2'd2; end  // READ
 			4'b0100: begin                                                     // WRITE
-				if (!sd_dqm[1]) sdram[sd_word(sd_ba, open_row[sd_ba], sd_a[8:0])][15:8] <= sd_dout[15:8];
-				if (!sd_dqm[0]) sdram[sd_word(sd_ba, open_row[sd_ba], sd_a[8:0])][7:0]  <= sd_dout[7:0];
+				if (!sd_dqm[1]) sdram[sd_cmd_word][15:8] <= sd_dout[15:8];
+				if (!sd_dqm[0]) sdram[sd_cmd_word][7:0]  <= sd_dout[7:0];
 				if (!sd_dir) $display("TB ERROR: SDRAM WRITE with data bus not driven @%0t", $time);
 			end
 			default: ;
@@ -202,11 +210,15 @@ module tb_gamebub;
 	reg  [7:0]  filebuf [0:(1<<24)-1];
 	bit         host_be = 1'b0;
 	integer     xfers = 0;
+	bit         bus_lock = 1'b0;
 
 	// One HostV0 memory transaction, shaped like SpiReceiverFifo: enable is
 	// held, the first cycle is never a completion, and the transaction ends
-	// on the edge that samples done high.
+	// on the edge that samples done high. One at a time: the load sequence
+	// and the on-demand command model share the bus.
 	task automatic mem_xfer(input bit wr, input [31:0] a, input [31:0] d, output [31:0] q);
+		while (bus_lock) @(posedge clk_sys);
+		bus_lock = 1'b1;
 		h_en = 1'b1; h_wr = wr; h_addr = a; h_wdata = d;
 		@(posedge clk_sys);
 		forever begin
@@ -216,6 +228,7 @@ module tb_gamebub;
 		q    = h_rdata;
 		h_en = 1'b0;
 		xfers = xfers + 1;
+		bus_lock = 1'b0;
 	endtask
 
 	task automatic mem_write(input [31:0] a, input [31:0] d);
@@ -246,6 +259,8 @@ module tb_gamebub;
 			if (!c_done && !c_error) break;
 		end
 	endtask
+
+	`include "mcu_ondemand.svh"
 
 	// -------------------------------------------------------------------
 	// Paced host model (+paced). The real MCU streams file data over quad
@@ -566,8 +581,9 @@ module tb_gamebub;
 			if (fy != 384 && frame > 0)
 				$display("TB WARNING: frame %0d had %0d rows", frame, fy);
 			if (frame % 10 == 0) begin
-				$display("TB: frame %0d host=%08h cpu=%08h bd=%08h bad_lines=%0d vram_wr=%0d pal_wr=%0d vmode=%0d audio_peak=%0d asc_rd=%0d asc_wr=%0d",
+				$display("TB: frame %0d host=%08h cpu=%08h bd=%08h od=%0d/%0d/%0d/%0d bad_lines=%0d vram_wr=%0d pal_wr=%0d vmode=%0d audio_peak=%0d asc_rd=%0d asc_wr=%0d",
 				         frame, dut.dbg_host_state, dut.dbg_cpu_addr, dut.dbg_blockdev,
+				         od_n_size, od_n_read, od_n_write, od_n_flush,
 				         line_pixels_bad, sram_writes, palette_writes, dut.mac.v8_video_mode, audio_peak,
 				         asc_reads, asc_writes);
 				audio_peak = 0;
@@ -615,10 +631,16 @@ module tb_gamebub;
 		if ($test$plusargs("floppy_write"))     mem_write(32'h0000_0204, 32'd1);
 		if ($test$plusargs("kbd_mode"))         mem_write(32'h0000_0208, 32'd0);
 
+		begin : od_args
+			integer us;
+			if ($value$plusargs("od_latency_us=%d", us)) od_latency_ps = longint'(us) * 1_000_000;
+		end
+
 		load_file(3, rom_path, 32'h10A0_0000, 0, 0, len);
 		load_file(1, nvr_path, 32'h10A8_0000, 1, 512, len);
-		if (hd_path != "")     load_file(0, hd_path, 32'h1100_0000, 0, 0, len);
-		if (floppy_path != "") load_file(2, floppy_path, 32'h10E0_0000, 0, 0, len);
+		// The disks are on_demand: nothing is loaded, the core asks for sectors.
+		if (hd_path != "")     od_open(0, hd_path);
+		if (floppy_path != "") od_open(2, floppy_path);
 		if ($test$plusargs("stop_after_load")) begin
 			$display("TB: +stop_after_load, done");
 			$finish;

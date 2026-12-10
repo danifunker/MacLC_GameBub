@@ -6,19 +6,22 @@ Each entry is written to be filed upstream as is. Versions: framework
 relative to the framework repository unless they start with `firmware/`
 (`elipsitz/gamebub`).
 
-| # | Severity | Area | Summary |
-|---|---|---|---|
-| 1 | **Data loss** | Framework SPI + firmware | File loads and saves silently drop or corrupt data when the core is slower than the SPI stream |
-| 2 | Crash | Firmware | `max_transfer_speed` below 5000 KB/s panics the firmware |
-| 3 | Black screen | Framework display | ILI9806E back-porch clamp has the wrong sign; DE never falls |
-| 4 | Timing failure | Framework constraints | `common.xdc` silently requires the core's display clock to be named `clk_dpi` |
-| 5 | Build crash | Framework build | `build_core.py` "skips" unknown file types but passes them to edalize anyway |
-| 6 | Feature | Framework + firmware | No core-to-host random-access file I/O (disks limited to SDRAM, no CD-ROM) |
-| 7 | Feature | Framework | Second SDRAM chip on rev 4 is not usable |
-| 8 | Usability | Firmware | An optional user-selected file cannot be skipped |
-| 9 | Docs | Firmware releases | The firmware that runs SD-card cores (v1.1-beta2) is not on the releases page |
-| 10 | Docs | Developer docs | Undocumented requirements that cost us days |
-| 11 | Feature | Framework build | A core cannot pass Verilog macros or include paths to the build |
+**Status with framework v1.1.0** (`ea5a519`, December 2026), checked
+against the framework source; firmware items not re-checked:
+
+| # | Severity | Area | Summary | v1.1.0 |
+|---|---|---|---|---|
+| 1 | **Data loss** | Framework SPI + firmware | File loads and saves silently drop or corrupt data when the core is slower than the SPI stream | Open (`SpiReceiverFifo` unchanged) |
+| 2 | Crash | Firmware | `max_transfer_speed` below 5000 KB/s panics the firmware | Not re-checked (docs now give a 1000 KB/s minimum) |
+| 3 | Black screen | Framework display | ILI9806E back-porch clamp has the wrong sign; DE never falls | **Fixed** |
+| 4 | Timing failure | Framework constraints | `common.xdc` silently requires the core's display clock to be named `clk_dpi` | **Fixed** (clocks taken from the mux pins) |
+| 5 | Build crash | Framework build | `build_core.py` "skips" unknown file types but passes them to edalize anyway | **Fixed** |
+| 6 | Feature | Framework + firmware | No core-to-host random-access file I/O (disks limited to SDRAM, no CD-ROM) | **Added**: FileGetSize/SetSize/Read/Write/Flush, `on_demand` files; this core uses them |
+| 7 | Feature | Framework | Second SDRAM chip on rev 4 is not usable | **Fixed** (`SdramV0(chips = 2)`) |
+| 8 | Usability | Firmware | An optional user-selected file cannot be skipped | Not re-checked |
+| 9 | Docs | Firmware releases | The firmware that runs SD-card cores (v1.1-beta2) is not on the releases page | Not re-checked |
+| 10 | Docs | Developer docs | Undocumented requirements that cost us days | Partly: file byte order and the core->host handshake timing are still undocumented |
+| 11 | Feature | Framework build | A core cannot pass Verilog macros or include paths to the build | Open |
 
 ---
 

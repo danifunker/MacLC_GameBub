@@ -27,7 +27,7 @@ files+=(sim/tb_gamebub.sv)
 
 obj=${SIM_OBJ:-sim/obj_dir}
 verilator --binary --timing -j 0 -O3 --x-assign fast --x-initial fast \
-	-Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD \
+	-Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -Isim \
 	--top-module tb_gamebub --Mdir "$obj" -o Vtb_gamebub \
 	"${files[@]}" > "$obj.build.log" 2>&1 || { tail -40 "$obj.build.log"; exit 1; }
 

@@ -119,7 +119,16 @@ module maclc_gamebub #(
 	wire  [1:0] ptr_speed;
 	wire  [3:0] file_present;
 	wire [127:0] file_size_flat;
-	wire [31:0] dbg_blockdev, dbg_host_state, dbg_rom_word;
+	wire [31:0] dbg_blockdev, dbg_blockdev_cc, dbg_hd_size, dbg_fd_size;
+	wire [31:0] dbg_host_state, dbg_rom_word;
+
+	// core->host commands and the sector buffer (gb_blockdev <-> gb_host)
+	wire         cc_load;
+	wire [191:0] cc_params;
+	wire  [95:0] cc_results;
+	wire         buf_en, buf_we;
+	wire  [10:0] buf_addr;
+	wire  [31:0] buf_wdata, buf_rdata;
 
 	wire        host_sd_req, host_sd_we, host_sd_ack;
 	wire [23:0] host_sd_addr;
@@ -155,12 +164,20 @@ module maclc_gamebub #(
 		.ptr_speed      (ptr_speed),
 		.file_present   (file_present),
 		.file_size_flat (file_size_flat),
+		.cc_load        (cc_load),
+		.cc_params      (cc_params),
+		.cc_results     (cc_results),
+		.buf_en         (buf_en),
+		.buf_we         (buf_we),
+		.buf_addr       (buf_addr),
+		.buf_wdata      (buf_wdata),
+		.buf_rdata      (buf_rdata),
 		.dbg_blockdev   (dbg_blockdev),
+		.dbg_blockdev_cc(dbg_blockdev_cc),
 		.dbg_state      (dbg_host_state),
 		.dbg_rom_word   (dbg_rom_word)
 	);
-	// No core->host commands exist in framework v1.1.
-	assign host_commandCore_request = 1'b0;
+	// host_commandCore is driven by gb_blockdev (on-demand disks).
 
 	// ---------------------------------------------------------------------
 	// Block devices
@@ -181,7 +198,6 @@ module maclc_gamebub #(
 		.clk              (clk_sys),
 		.reset            (reset),
 		.file_present     (file_present),
-		.file_size_flat   (file_size_flat),
 		.host_le          (host_le),
 		.mount_req        (mount_req),
 		.sd_lba_flat      (sd_lba_flat),
@@ -201,7 +217,21 @@ module maclc_gamebub #(
 		.mem_din          (bd_sd_din),
 		.mem_ack          (bd_sd_ack),
 		.mem_dout         (bd_sd_dout),
-		.dbg              (dbg_blockdev)
+		.cc_request       (host_commandCore_request),
+		.cc_done          (host_commandCore_done),
+		.cc_error         (host_commandCore_error),
+		.cc_load          (cc_load),
+		.cc_params        (cc_params),
+		.cc_results       (cc_results),
+		.buf_en           (buf_en),
+		.buf_we           (buf_we),
+		.buf_addr         (buf_addr),
+		.buf_wdata        (buf_wdata),
+		.buf_rdata        (buf_rdata),
+		.dbg              (dbg_blockdev),
+		.dbg_cc           (dbg_blockdev_cc),
+		.dbg_hd_size      (dbg_hd_size),
+		.dbg_fd_size      (dbg_fd_size)
 	);
 
 	// Host window (files) and block devices share the core's platform port.
@@ -392,10 +422,12 @@ module maclc_gamebub #(
 	//      file_present[3:0], fixup_done, rom_loaded, run, setup_done
 	//   1  first 32-bit word the host wrote to the ROM
 	//   2  hard disk size (bytes)      3  floppy size (bytes)
+	//      (low 32 bits, from FileGetSize; 0 = not selected)
 	//   4  block device {writes, reads}
 	//   5  CPU address bus
 	//   6  {frames[15:0], vram queue overflows[7:0], cpu_reset_n, disk act[1:0], ...}
 	//   7  status[] bits handed to the machine
+	//   8  host commands {errors[7:0], 0, blockdev state[4:0], commands[15:0]}
 	// ---------------------------------------------------------------------
 	reg [15:0] frames = 16'd0;
 	reg        vbl_d  = 1'b0;
@@ -404,16 +436,17 @@ module maclc_gamebub #(
 		if (video_vblank && !vbl_d) frames <= frames + 16'd1;
 	end
 	wire dbg_txd;
-	gb_debug_uart #(.NWORDS(8)) beacon (
+	gb_debug_uart #(.NWORDS(9)) beacon (
 		.clk   (clk_sys),
 		.reset (reset),
 		.words ({
+			dbg_blockdev_cc,
 			status,
 			{frames, vram_overflows, dbg_cpu_reset_n, dbg_disk_act, 3'd0, focus, core_reset},
 			dbg_cpu_addr,
 			dbg_blockdev,
-			file_size_flat[95:64],
-			file_size_flat[31:0],
+			dbg_fd_size,
+			dbg_hd_size,
 			dbg_rom_word,
 			dbg_host_state
 		}),
