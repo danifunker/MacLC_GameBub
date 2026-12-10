@@ -31,6 +31,8 @@ module gb_clocks (
 	// common.xdc declares a clock called "clk_dpi" physically exclusive with
 	// its HDMI clock (both feed one BUFGMUX). Any other name leaves the two
 	// timed against each other: thousands of failing paths at 0.18 ns.
+	// (Framework v1.1.0 finds the clocks from the mux pins instead, so the
+	// name no longer matters; it is kept as built and tested.)
 	wire clk_dpi;
 
 	MMCME2_BASE #(

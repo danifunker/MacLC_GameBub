@@ -23,6 +23,7 @@ class MacLC extends Module with Core {
   // runs with the wrong sign (amount = hBackPorchMax - hBackPorch < 0), DE is
   // set but never cleared, and the panel shows nothing (seen on hardware with
   // 32.5 MHz: 668 clocks, DE falls at x = 721 > 667). 29.55 MHz gives 607.
+  // Framework v1.1.0 fixes the clamp; the clock stays as tested on hardware.
   val displayHz = vcoHz / 22
   // The MCU SPI sampling clock must be at least 160 MHz.
   val spiHz = vcoHz / 4
@@ -50,7 +51,7 @@ class MacLC extends Module with Core {
     )
     val audio = new AudioV0()
     val host = new HostV0()
-    val input = new InputV0()
+    val input = new InputBasicV0()
     // Mac RAM, ROM and every disk image (memory map: rtl/gamebub/gb_host.sv).
     val sdram = new SdramV0(chips = 1)
     // 512 KiB async SRAM = the LC's 512 KB VRAM option.
