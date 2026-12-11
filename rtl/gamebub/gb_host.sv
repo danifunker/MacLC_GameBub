@@ -159,7 +159,7 @@ module gb_host #(
 	assign status = {
 		12'd0,
 		1'b1,                     // [19] Ethernet card: off (no network)
-		1'b1,                     // [18] CD-ROM drive: removed from the bus
+		1'b0,                     // [18] CD-ROM drive: on the bus (1 removes it)
 		3'd0,                     // [17:15]
 		set_floppy_write[0],      // [14] floppy write enable
 		2'd0,                     // [13:12]
