@@ -121,8 +121,9 @@ Release 0.1.0 used 127 of 135 BRAM36 and met timing (WNS +0.56 ns,
 WHS +0.036 ns). The on-demand disk cache in `gb_blockdev` adds one BRAM36
 (its write buffer is in LUTs).
 
-To publish a build, zip `core.json`, `files.json`, `settings.json` and the
-`.bit` under `cores/danifunker.MacLC/` (never the ROM) as
+To publish a build, zip `core.json`, `files.json`, `settings.json`,
+`LICENSE.txt` and the `.bit` under `cores/danifunker.MacLC/` (never the ROM),
+plus `scripts/make_cd_image.py` as `tools/make_cd_image.py`, as
 `releases/MacLC_GameBub_<yyyymmdd>.zip`.
 
 ## 3. Put it on the Game Bub
