@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Run the Windows Vivado from WSL, so the build can use a Vivado installed on
+# Windows instead of one installed inside WSL.
+#
+# The framework's build runs in WSL and calls `vivado` (through Edalize's
+# Makefile) from the build folder, with paths relative to it. This script
+# passes each call to the Windows vivado.bat, in the same folder seen from
+# Windows, so the checkout must be on a Windows drive (/mnt/c/...).
+#
+# Use it by putting this folder first on PATH:
+#     PATH="$PWD/scripts/wsl:$PATH" ./mill root.buildCore --target gamebub_rev4
+#
+# It finds the newest vivado.bat under C:\AMDDesignTools or C:\Xilinx. Set
+# VIVADO_BAT to a Windows path to choose one yourself, e.g.
+#     VIVADO_BAT='C:\AMDDesignTools\2025.2\Vivado\bin\vivado.bat'
+set -euo pipefail
+
+bat="${VIVADO_BAT:-}"
+if [ -z "$bat" ]; then
+	found=$(ls -d /mnt/c/AMDDesignTools/*/Vivado/bin/vivado.bat \
+	              /mnt/c/Xilinx/*/Vivado/bin/vivado.bat \
+	              /mnt/c/Xilinx/Vivado/*/bin/vivado.bat 2>/dev/null | sort -V | tail -n 1 || true)
+	if [ -z "$found" ]; then
+		echo "scripts/wsl/vivado: no Windows vivado.bat found under C:\\AMDDesignTools or C:\\Xilinx; set VIVADO_BAT" >&2
+		exit 127
+	fi
+	bat=$(wslpath -w "$found")
+fi
+
+case "$PWD" in
+	/mnt/[a-z]/*) ;;
+	*)
+		# Option-only calls (vivado -version) need no folder; the rest do.
+		for a in "$@"; do
+			if [[ "$a" != -* ]]; then
+				echo "scripts/wsl/vivado: Windows Vivado cannot work in $PWD; keep the checkout on a Windows drive (/mnt/c/...)" >&2
+				exit 1
+			fi
+		done
+		cd /mnt/c
+		;;
+esac
+
+# Absolute Linux paths (rare: Edalize passes relative ones) become Windows paths.
+args=()
+for a in "$@"; do
+	if [[ "$a" == /* && -e "$a" ]]; then
+		args+=("$(wslpath -w "$a")")
+	else
+		args+=("$a")
+	fi
+done
+
+exec /mnt/c/Windows/System32/cmd.exe /c "$bat" "${args[@]}"

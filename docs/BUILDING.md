@@ -78,6 +78,23 @@ You already run Quartus in WSL, so this follows the same pattern.
    Don't leave a shell open inside `build/`: Windows then cannot delete the
    folder and the next build fails.
 
+### Or: use a Vivado installed on Windows
+
+Vivado can be installed on Windows instead (`xsetup.exe`, the same
+choices as above, default location `C:\AMDDesignTools`). Mill and the
+Chisel step still run in WSL, which needs everything in step 6 above but not
+Vivado itself, and `scripts/wsl/vivado` hands every Vivado call to the
+Windows `vivado.bat`. Synthesis and place & route, nearly all of the build
+time, then run natively on Windows. The checkout must be on a Windows drive
+(`/mnt/c/...`), since Windows Vivado opens the same build folder:
+
+```bash
+PATH="$PWD/scripts/wsl:$PATH" ./mill root.buildCore --target gamebub_rev4
+```
+
+The script picks the newest `vivado.bat` under `C:\AMDDesignTools` or
+`C:\Xilinx`; set `VIVADO_BAT` to a Windows path to choose another.
+
 ## 2. Build the bitstream (on the Vivado machine)
 
 ```bash
