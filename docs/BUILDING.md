@@ -92,8 +92,8 @@ time, then run natively on Windows. The checkout must be on a Windows drive
 PATH="$PWD/scripts/wsl:$PATH" ./mill root.buildCore --target gamebub_rev4
 ```
 
-The script picks the newest `vivado.bat` under `C:\AMDDesignTools` or
-`C:\Xilinx`; set `VIVADO_BAT` to a Windows path to choose another.
+The script picks the newest `vivado.bat` under `C:\AMDDesignTools`,
+`C:\AMDFPGA` or `C:\Xilinx`; set `VIVADO_BAT` to a Windows path to choose another.
 
 ## 2. Build the bitstream (on the Vivado machine)
 

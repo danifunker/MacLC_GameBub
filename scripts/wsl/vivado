@@ -10,18 +10,19 @@
 # Use it by putting this folder first on PATH:
 #     PATH="$PWD/scripts/wsl:$PATH" ./mill root.buildCore --target gamebub_rev4
 #
-# It finds the newest vivado.bat under C:\AMDDesignTools or C:\Xilinx. Set
-# VIVADO_BAT to a Windows path to choose one yourself, e.g.
+# It finds the newest vivado.bat under C:\AMDDesignTools, C:\AMDFPGA or
+# C:\Xilinx. Set VIVADO_BAT to a Windows path to choose one yourself, e.g.
 #     VIVADO_BAT='C:\AMDDesignTools\2025.2\Vivado\bin\vivado.bat'
 set -euo pipefail
 
 bat="${VIVADO_BAT:-}"
 if [ -z "$bat" ]; then
 	found=$(ls -d /mnt/c/AMDDesignTools/*/Vivado/bin/vivado.bat \
+	              /mnt/c/AMDFPGA/*/Vivado/bin/vivado.bat \
 	              /mnt/c/Xilinx/*/Vivado/bin/vivado.bat \
 	              /mnt/c/Xilinx/Vivado/*/bin/vivado.bat 2>/dev/null | sort -V | tail -n 1 || true)
 	if [ -z "$found" ]; then
-		echo "scripts/wsl/vivado: no Windows vivado.bat found under C:\\AMDDesignTools or C:\\Xilinx; set VIVADO_BAT" >&2
+		echo "scripts/wsl/vivado: no Windows vivado.bat found under C:\\AMDDesignTools, C:\\AMDFPGA or C:\\Xilinx; set VIVADO_BAT" >&2
 		exit 127
 	fi
 	bat=$(wslpath -w "$found")
