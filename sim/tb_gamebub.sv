@@ -23,9 +23,10 @@
 //   +rom=<file>     Mac LC ROM (default ../MacLC_MiSTer/releases/boot0.rom)
 //   +hd=<file>      hard disk image (optional; any size)
 //   +floppy=<file>  floppy image (optional)
-//   +cd=<file>      CD-ROM image (optional): .iso/.toast, or a .mcd from
-//                   scripts/make_cd_image.py; prints the CD audio engine's
-//                   TOC once it has read it
+//   +cd=<file>      CD-ROM image (optional): .cue, .bin, .iso or .toast; the
+//                   .cue and .bin of the same name are found like the
+//                   firmware does; prints the CD audio engine's TOC once it
+//                   has read it
 //   +od_latency_us=<n>  host latency per on-demand command (default 50)
 //   +od_read_latency_us=<n>  extra latency per FileRead (a far seek on the card)
 //   +od_trace       print every on-demand command
@@ -37,6 +38,8 @@
 //   +frames=<n>     stop after n frames (default 400)
 //   +dump=<k>       write every k-th frame (default 50)
 //   +out=<dir>      where frames go (default sim_out; must exist)
+//   +audio=<file>   log every ASC output sample: frame, sample, FIFO fill,
+//                   and ASC register writes ("W reg value")
 //   +odd_pixels     report 1bpp pixels that are neither black nor white
 //   +paced          stream files at the real MCU's fixed SPI rate through a
 //                   model of the framework's FIFOs (see "Paced host model")
@@ -489,6 +492,19 @@ module tb_gamebub;
 		end
 	end
 
+	// +audio=<file>: the ASC's output, sample by sample, and its register writes.
+	integer audio_fd = 0;
+	initial begin : audio_open
+		string ap;
+		if ($value$plusargs("audio=%s", ap)) audio_fd = $fopen(ap, "w");
+	end
+	always @(posedge clk_sys) if (audio_fd != 0) begin
+		if (dut.mac.asc_sample_tick)
+			$fwrite(audio_fd, "%0d %0d %0d\n", frame, $signed(dut.mac.asc_sample_l), dut.mac.asc_inst.count_a);
+		if (dut.mac.asc_inst.reg_write)
+			$fwrite(audio_fd, "W %0h %0h\n", dut.mac.asc_inst.addr[3:0], dut.mac.asc_inst.data_in[7:0]);
+	end
+
 	// Audio: what the framework would send to the DAC. Reports the first
 	// non-zero sample; the frame line shows the peak since the last one.
 	integer audio_peak = 0;
@@ -658,9 +674,16 @@ module tb_gamebub;
 		load_file(3, rom_path, 32'h10A0_0000, 0, 0, len);
 		load_file(1, nvr_path, 32'h10A8_0000, 1, 512, len);
 		// The disks are on_demand: nothing is loaded, the core asks for sectors.
-		if (hd_path != "")     od_open(0, hd_path);
+		// File ids as in metadata/files.json.
+		if (hd_path != "")     od_open(4, hd_path);
 		if (floppy_path != "") od_open(2, floppy_path);
-		if (cd_path != "")     od_open(4, cd_path);
+		if (cd_path != "") begin
+			string base;
+			base = cd_path.substr(0, cd_path.len() - 5);
+			od_open(0, cd_path);
+			od_try_open(5, {base, ".cue"});
+			od_try_open(6, {base, ".bin"});
+		end
 		if ($test$plusargs("stop_after_load")) begin
 			$display("TB: +stop_after_load, done");
 			$finish;

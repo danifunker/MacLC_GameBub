@@ -108,9 +108,9 @@ module gb_host #(
 	// ---------------------------------------------------------------------
 	// File IDs (files.json) and their SDRAM placement
 	// ---------------------------------------------------------------------
-	localparam [1:0] FILE_HD     = 2'd0;
+	// Only the ROM and PRAM are preloaded; the disks (CD 0, floppy 2, hard
+	// disk 4, the CD's .cue 5 and .bin 6) are on demand (gb_blockdev).
 	localparam [1:0] FILE_PRAM   = 2'd1;
-	localparam [1:0] FILE_FLOPPY = 2'd2;
 	localparam [1:0] FILE_ROM    = 2'd3;
 
 	localparam [31:0] ROM_HOST_ADDR = 32'h10A0_0000;

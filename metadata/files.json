@@ -10,7 +10,7 @@
 			"exact_size": "0x80000"
 		},
 		{
-			"id": 0,
+			"id": 4,
 			"label": "Hard Disk",
 			"extensions": ["hda", "img", "vhd"],
 			"user_selected": true,
@@ -35,10 +35,28 @@
 			"on_demand": true
 		},
 		{
-			"id": 4,
+			"id": 0,
 			"label": "CD-ROM",
-			"extensions": ["iso", "toast", "cdr", "mcd"],
+			"extensions": ["cue", "bin", "iso", "toast"],
 			"user_selected": true,
+			"optional": true,
+			"read_only": true,
+			"on_demand": true
+		},
+		{
+			"id": 5,
+			"label": "CD-ROM cue",
+			"extensions": ["cue"],
+			"dependent_on_0": true,
+			"optional": true,
+			"read_only": true,
+			"on_demand": true
+		},
+		{
+			"id": 6,
+			"label": "CD-ROM bin",
+			"extensions": ["bin"],
+			"dependent_on_0": true,
 			"optional": true,
 			"read_only": true,
 			"on_demand": true

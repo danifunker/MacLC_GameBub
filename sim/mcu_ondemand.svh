@@ -25,11 +25,11 @@
 	wire        c2_req;
 	reg         c2_busy = 1'b0, c2_done = 1'b0, c2_error = 1'b0;
 
-	localparam integer OD_FILES = 5;
+	localparam integer OD_FILES = 7;
 	integer     od_fd    [0:OD_FILES-1];
 	longint     od_size  [0:OD_FILES-1];
 	bit         od_synth_on [0:OD_FILES-1];
-	bit [7:0]   od_ovl0 [longint];          // written bytes, file 0
+	bit [7:0]   od_ovl4 [longint];          // written bytes, file 4 (hard disk)
 	bit [7:0]   od_ovl2 [longint];          // written bytes, file 2
 	reg [7:0]   od_win  [0:65535];          // bytes of the current FileRead
 	longint     od_latency_ps = 50_000_000; // 50 us per command
@@ -59,6 +59,19 @@
 		$display("TB OD: file %0d = %s (%0d bytes, on demand)", id, path, od_size[id]);
 	endtask
 
+	// Like the firmware's dependent_on_0 files: back `id` with `path` if it
+	// exists, else leave it unselected (FileGetSize fails).
+	task automatic od_try_open(input integer id, input string path);
+		integer fd;
+		fd = $fopen(path, "rb");
+		if (fd == 0) begin
+			$display("TB OD: file %0d = %s (not there)", id, path);
+		end else begin
+			$fclose(fd);
+			od_open(id, path);
+		end
+	endtask
+
 	function automatic [7:0] od_pattern(input integer id, input longint off);
 		longint s;
 		s = off * 64'd2654435761 + (off >> 9) * 64'd40503 + longint'(id) * 64'd977;
@@ -79,7 +92,7 @@
 	// For file-backed images, `off` must be inside the window od_load read.
 	longint od_win_base = 0;
 	function automatic [7:0] od_byte(input integer id, input longint off);
-		if (id == 0 && od_ovl0.exists(off))      od_byte = od_ovl0[off];
+		if (id == 4 && od_ovl4.exists(off))      od_byte = od_ovl4[off];
 		else if (id == 2 && od_ovl2.exists(off)) od_byte = od_ovl2[off];
 		else if (od_synth_on[id])                od_byte = od_pattern(id, off);
 		else                                     od_byte = od_win[off - od_win_base];
@@ -95,7 +108,7 @@
 	endtask
 
 	task automatic od_store(input integer id, input longint off, input [7:0] b);
-		if (id == 0)      od_ovl0[off] = b;
+		if (id == 4)      od_ovl4[off] = b;
 		else if (id == 2) od_ovl2[off] = b;
 		else              od_n_bad = od_n_bad + 1;   // writes are only expected to disks
 	endtask

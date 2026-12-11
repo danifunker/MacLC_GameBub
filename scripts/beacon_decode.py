@@ -12,14 +12,17 @@ rtl/gamebub/maclc_gamebub.sv above the gb_debug_uart instance.
 """
 import sys
 
-FILES = ["hard disk", "PRAM", "floppy", "ROM"]   # preloaded-file bits (CD is on demand)
+FILES = ["CD-ROM", "PRAM", "floppy", "ROM"]   # preloaded-file bits (the disks are on demand)
 FIXUP = ["idle", "read0", "read1", "write0", "write1", "done"]
 # gb_blockdev state codes (localparam S_* in rtl/gamebub/gb_blockdev.sv)
 BD_STATE = ["IDLE", "MOUNT", "START", "RD_MEM", "RD_PUT", "RD_WR", "RD_INC",
             "WR_WAIT", "WR_MEM", "WR_INC", "MEM_DROP", "MEM_GAP", "END",
             "DECODE", "FETCH", "FETCHED", "BR_WAIT", "BR_DATA", "WB", "WB_DONE",
             "FLUSH_DONE", "GS", "GS_DONE", "CC_ISSUE", "CC_REQ", "CC_WAIT", "CC_DROP",
-            "DECODE2", "CDH", "CDH_DONE", "CDP_ADDR", "CDP_WAIT", "CDP_DATA"]
+            "DECODE2", "CUE_SZ", "CUE_RD", "CUE_GOT", "CUE_W", "CUE_W2", "CUE_W3", "CUE_B",
+            "CUE_END", "CUE_END2", "CUE_END3", "BIN_SZ", "RAW", "RAW_GOT", "RAW_W", "RAW_W2",
+            "RAW_W3", "RAW_SET", "DIV_INIT", "DIV", "DIV_FIN", "MOUNT0", "AUD_SCAN", "TOC_D",
+            "CUE_END4"]
 
 
 def decode(words):

@@ -37,14 +37,17 @@ Disks:
   any small placeholder image.
 * **Floppy** (`.dsk`/`.image`, raw or DiskCopy 4.2): up to 1.44 MB. Turn on
   **Floppy Writes** in the settings before the Mac writes to it.
-* **CD-ROM** (SCSI ID 3, read-only): a plain 2048-byte image (`.iso`,
-  `.toast`, `.cdr`) works as it is. A disc with audio tracks, or a raw
-  `.bin`, must first be turned into one `.mcd` file on a computer, because
-  the Game Bub cannot read `.cue` sheets:
-  `python3 scripts/make_cd_image.py "My Disc.cue"`. The Mac needs Apple's
-  CD-ROM software (Apple CD-ROM, Foreign File Access, Audio CD Access) to
-  use it. Using the hard disk while an audio track plays may make the music
-  skip: the Game Bub keeps only one disk file open at a time.
+* **CD-ROM** (SCSI ID 3, read-only): pick the `.cue` or the `.bin` of a
+  cue/bin set, or a plain `.iso`/`.toast`. Audio tracks play through the
+  Mac (CD audio). The `.cue` and its `.bin` must sit in the same folder
+  with the same name (`Game.cue` + `Game.bin`), because the firmware can
+  only open files named after the one you picked. A rip that keeps each
+  track in its own `.bin` (Redump style) must first be joined on a
+  computer: `python3 tools/merge_cue.py "Game.cue"`. A lone `.bin` without
+  a cue works as one data track. The Mac needs Apple's CD-ROM software
+  (Apple CD-ROM, Foreign File Access, Audio CD Access) to use it. Using the
+  hard disk while an audio track plays may make the music skip: the Game
+  Bub keeps only one disk file open at a time.
 * Disk writes go to the card **as the Mac makes them**, and are flushed once
   the disks have been idle for a quarter of a second. PRAM (the Mac's
   settings and clock) is still saved only when you exit the core normally,
@@ -71,8 +74,6 @@ keyboard mode, Floppy Writes, Restart Mac, Interrupt (MacsBug), Reset PRAM.
 These come from the framework (v1.1.0) and firmware, not from the FPGA:
 * The disks are chosen when the core starts; there are no disk swaps while
   the Mac runs.
-* No CD-ROM yet. Framework v1.1.0 makes it possible (the images no longer
-  have to fit in memory), but the core does not implement it yet.
 * Video is 512×384 (the 12" RGB monitor) at 9 bits per pixel, dithered,
   because the framework frame buffer lives in block RAM.
 * No keyboard or mouse: the 12 buttons are mapped as above.
@@ -92,7 +93,7 @@ found along the way, written to be filed upstream.
 | `metadata/` | `core.json`, `files.json`, `settings.json` for the SD card |
 | `releases/` | Built cores, ready to unzip onto the SD card |
 | `sim/` | Verilator testbenches (`tb_gamebub.sv` boots the core; `tb_blockdev.sv` checks the on-demand disks), a model of the MCU's file commands, Xilinx primitive stubs, Verilog CPU for simulation |
-| `scripts/` | `import_maclc.py`, `lint.sh`, `ppm2png.py`; `debug/` has the JTAG/ILA tooling |
+| `scripts/` | `import_maclc.py`, `lint.sh`, `ppm2png.py`, `merge_cue.py` (joins a multi-`.bin` CD rip); `debug/` has the JTAG/ILA tooling |
 
 ## Quick start (developers)
 

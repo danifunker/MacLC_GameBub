@@ -123,7 +123,7 @@ WHS +0.036 ns). The on-demand disk cache in `gb_blockdev` adds one BRAM36
 
 To publish a build, zip `core.json`, `files.json`, `settings.json`,
 `LICENSE.txt` and the `.bit` under `cores/danifunker.MacLC/` (never the ROM),
-plus `scripts/make_cd_image.py` as `tools/make_cd_image.py`, as
+plus `scripts/merge_cue.py` as `tools/merge_cue.py`, as
 `releases/MacLC_GameBub_<yyyymmdd>.zip`.
 
 ## 3. Put it on the Game Bub
@@ -147,9 +147,12 @@ Disk images go anywhere on the card; the core asks for them when it starts:
   small placeholder image.
 * **Floppy Disk**: `.dsk`/`.image` (raw or DiskCopy 4.2), up to 1.44 MB.
   "Floppy Writes" must be on before the Mac can write to it.
-* **CD-ROM**: `.iso`/`.toast`/`.cdr` (2048-byte sectors) as they are, or a
-  `.mcd` made by `scripts/make_cd_image.py` from a `.cue`/`.bin` set (data
-  plus CD audio tracks). The `.mcd` layout is documented in that script.
+* **CD-ROM**: the `.cue` or `.bin` of a cue/bin set (data plus CD audio
+  tracks; the two files must have the same name), or a plain `.iso`/`.toast`
+  (2048-byte sectors). The core reads the `.cue` itself
+  (`rtl/gamebub/gb_cue.sv`); files.json lists the `.cue` and `.bin` as
+  `dependent_on_0` files of the selected one. A cue that names several
+  `.bin` files is joined first with `scripts/merge_cue.py`.
 
 Both disks are `on_demand` files: the core reads and writes sectors on the
 card while the Mac runs, and asks the firmware to flush after a quarter of

@@ -12,10 +12,12 @@
 // scsi.v, floppy_sd.v, the PRAM FSM — is unchanged.
 //
 // SLOTS (maclc_core numbering)   FILE (files.json)    SERVED FROM
-//   0  SCSI ID 0 hard disk       0 Hard disk          host, on demand
+//   0  SCSI ID 0 hard disk       4 Hard disk          host, on demand
 //   2  PRAM save image           1 PRAM               SDRAM word $540000
 //   6  internal floppy           2 Floppy             host, on demand
-//   4  SCSI ID 3 CD-ROM          4 CD-ROM             host, on demand, read-only
+//   4  SCSI ID 3 CD-ROM          0 CD-ROM (selected)  host, on demand, read-only
+//                                5 its .cue, 6 its .bin (same name, other
+//                                  extension: files.json dependent_on_0)
 //   1, 3, 5 (SCSI 1, Toolbox, CD changer) are never mounted.
 // The floppy controller still copies the whole disk into its own SDRAM area
 // (word $600000) through slot 6 when the floppy mounts.
@@ -45,13 +47,18 @@
 //   lba = 0x4000_0000 + disc    one whole 2352-byte CD-DA frame (1176 words
 //                               in one sd_ack window; sd_buff_addr runs to
 //                               1175 and the target takes bits [12:8] too)
-// A plain 2048-byte image (.iso/.toast/.cdr) is served as the data track;
-// the blob and audio windows read as zeros and cd_audio falls back to one
-// data track. A .mcd file (scripts/make_cd_image.py, from a .cue/.bin)
-// starts with the blob, which also says where the data track and the raw
-// audio frames are in the file; it is read once at mount. Like Main, the
-// CD is presented again ~60 s after the mount unless the Mac has read it
-// (the AppleCD driver misses the early insertion).
+// At mount the image is looked at once (gb_cue.sv keeps the track table):
+//   * a .cue next to the selected file (file 5) is read and parsed; the
+//     tracks are in the .bin of the same name (file 6), or in the selected
+//     file itself when that is not the cue (e.g. a .img the cue names);
+//   * otherwise the selected file is one data track: raw 2352-byte sectors
+//     if it starts with a CD sync pattern (a .bin), else 2048-byte (.iso,
+//     .toast).
+// The blob is generated from the table; data sectors are cut out of raw
+// sectors (one FileRead per 2048-byte sector); an audio frame is looked up
+// in the table and read from the file, silence outside audio tracks. Like
+// Main, the CD is presented again ~60 s after the mount unless the Mac has
+// read it (the AppleCD driver misses the early insertion).
 //
 // TRANSFER SHAPE, copied from sys/hps_io.sv (WIDE=1):
 //   read  : sd_ack[n]=1, sd_buff_addr=0; per word: dout, then a one-cycle
@@ -134,23 +141,28 @@ module gb_blockdev #(
 	localparam [40:0]  SIZE_MAX     = 41'h1FF_FFFF_FE00;      // 2^32 sectors
 	localparam [22:0]  FLUSH_WAIT   = FLUSH_IDLE;
 
-	// Remote (on-demand) disks: index 0 = hard disk (file 0), 1 = floppy
-	// (file 2), 2 = CD-ROM (file 4)
+	// Remote (on-demand) disks: index 0 = hard disk (file 4), 1 = floppy
+	// (file 2), 2 = CD-ROM (file 6, the .bin, or file 0, the selected image:
+	// cd_file)
 	localparam [1:0] R_HD = 2'd0, R_FD = 2'd1, R_CD = 2'd2;
+	localparam [31:0] FILE_HD = 32'd4, FILE_FD = 32'd2, FILE_CD = 32'd0,
+	                  FILE_CUE = 32'd5, FILE_BIN = 32'd6;
+	reg  [2:0] cd_file;
 	function [31:0] remote_file(input [1:0] ri);
 		case (ri)
-			R_FD:    remote_file = 32'd2;
-			R_CD:    remote_file = 32'd4;
-			default: remote_file = 32'd0;
+			R_FD:    remote_file = FILE_FD;
+			R_CD:    remote_file = {29'd0, cd_file};
+			default: remote_file = FILE_HD;
 		endcase
 	endfunction
 
 	// CD windows (Main_MiSTer support/mac/mac_cdrom.h)
-	localparam [31:0] CD_AUDIO_BLK = 32'h4000_0000;
 	localparam [15:0] CD_TOC_HI    = 16'h7FFF;     // blob at 0x7FFF_0000 + 0/1
 	localparam [10:0] AUDIO_WORDS  = 11'd1176;     // one 2352-byte frame
-	localparam [31:0] MAGIC_MCDA   = 32'h4144_434D; // "MCDA", little-endian
-	localparam [31:0] MAGIC_GBCD   = 32'h4443_4247; // "GBCD"
+	localparam [31:0] CUE_MAX      = 32'd65536;    // a longer .cue is not one
+	// Track modes (gb_cue.sv)
+	localparam [2:0] M_AUDIO = 3'd0, M1_2352 = 3'd1, M1_2048 = 3'd2,
+	                 M2_2352 = 3'd3, M2_2336 = 3'd4;
 
 	function [15:0] bswap(input [15:0] w);
 		bswap = {w[7:0], w[15:8]};
@@ -192,12 +204,69 @@ module gb_blockdev #(
 	reg  [2:0]  rpresent;
 	reg  [1:0]  dirty;                // written since the last FileFlush (HD, floppy)
 
-	// CD image layout (.mcd header, words 248..255 of the first KiB)
-	reg         cd_mcd;               // a .mcd file; else a plain 2048-byte image
-	reg  [31:0] cd_data_off, cd_data_len, cd_cap_blocks;
-	reg  [31:0] cd_aud_off, cd_aud_lba0, cd_aud_frames;
-	reg         cd_hdr_ok;
-	reg  [3:0]  cd_hk;                // header word being read
+	// ---- CD image: the track table (gb_cue) and how to read it ----
+	reg         cd_ok;                // a usable image is selected
+	reg  [31:0] cd_f0_size;           // the selected file
+	reg  [31:0] cue_size, cue_off, cue_len;
+	reg  [1:0]  cue_b0;               // first byte to use of the first word
+	reg  [9:0]  cw;                   // word of the FileRead being parsed
+	reg  [31:0] cw_bytes;
+	reg  [1:0]  cbj;                  // byte of cw_bytes
+	reg         raw_sync;
+	reg  [7:0]  raw_modeb;
+	reg  [31:0] dv_q;                 // image bytes -> frames (restoring division)
+	reg  [12:0] dv_r;
+	reg  [11:0] dv_d;
+	reg  [5:0]  dv_n;
+	reg  [6:0]  tab_k;                // table entry being looked at
+
+	reg         cue_clr, cue_in_v, cue_eof, cue_raw_v, cue_fin_v;
+	reg  [7:0]  cue_in_b;
+	reg  [2:0]  cue_raw_mode;
+	wire        t_ok;
+	wire [6:0]  t_n, t_dtrk;
+	wire [2:0]  t_last_mode, t_dt_mode, t_mode;
+	wire [23:0] t_dt_start, t_dt_end, t_dt_ff1, t_leadout;
+	wire [23:0] t_start, t_end, t_synth;
+	wire [15:0] t_pregap;
+
+	gb_cue cue (
+		.clk (clk), .clr (cue_clr),
+		.in_v (cue_in_v), .in_b (cue_in_b), .in_eof (cue_eof),
+		.raw_v (cue_raw_v), .raw_mode (cue_raw_mode),
+		.fin_v (cue_fin_v), .fin_frames ((dv_q[31:24] != 8'd0) ? 24'hFF_FFFF : dv_q[23:0]),
+		.ok (t_ok), .ntracks (t_n), .dtrk (t_dtrk), .last_mode (t_last_mode),
+		.dt_mode (t_dt_mode), .dt_start (t_dt_start), .dt_end (t_dt_end), .dt_ff1 (t_dt_ff1),
+		.leadout (t_leadout),
+		.rd_k (tab_k), .rd_mode (t_mode), .rd_start (t_start), .rd_end (t_end),
+		.rd_synth (t_synth), .rd_pregap (t_pregap)
+	);
+
+	function [11:0] mode_ss(input [2:0] m);           // bytes per sector in the file
+		case (m)
+			M1_2048: mode_ss = 12'd2048;
+			M2_2336: mode_ss = 12'd2336;
+			default: mode_ss = 12'd2352;
+		endcase
+	endfunction
+	function [4:0] mode_uoff(input [2:0] m);          // the 2048 user bytes start here
+		case (m)
+			M1_2352: mode_uoff = 5'd16;
+			M2_2352: mode_uoff = 5'd24;
+			M2_2336: mode_uoff = 5'd8;
+			default: mode_uoff = 5'd0;
+		endcase
+	endfunction
+	// frame * sector size, from shifts: 2352 = 2048+256+32+16, 2336 = 2048+256+32
+	function [40:0] frame_off(input [31:0] f, input [2:0] m);
+		frame_off = {f, 11'd0}
+		          + ((m == M1_2048) ? 41'd0 : {3'd0, f, 8'd0} + {6'd0, f, 5'd0})
+		          + ((m == M1_2048 || m == M2_2336) ? 41'd0 : {7'd0, f, 4'd0});
+	endfunction
+	wire [23:0] dt_secs    = t_dt_end - t_dt_start;
+	// The capacity the Mac sees: the data track, or for an audio-only disc
+	// the whole disc (scsi.v needs a non-zero capacity)
+	wire [31:0] cd_blocks  = (t_dtrk != 7'd0) ? {6'd0, dt_secs, 2'b00} : {6'd0, t_leadout, 2'b00};
 
 	// Presenting the CD again (see the header)
 	reg         rp_armed;
@@ -212,14 +281,12 @@ module gb_blockdev #(
 	// PRAM (SDRAM-backed): always one 512-byte sector when present.
 	wire [40:0] pram_bytes = file_present[FILE_PRAM] ? 41'd512 : 41'd0;
 
-	// What each slot presents. The CD's size is its data track (a .mcd may
-	// say more, for an audio-only disc: scsi.v needs a non-zero capacity).
+	// What each slot presents. The CD's size is its data track (cd_blocks).
 	function [40:0] slot_size(input [2:0] s);
 		case (s)
 			SLOT_HD:     slot_size = rpresent[R_HD] ? rsize[R_HD] : 41'd0;
 			SLOT_FLOPPY: slot_size = rpresent[R_FD] ? rsize[R_FD] : 41'd0;
-			SLOT_CD:     slot_size = !rpresent[R_CD] ? 41'd0 :
-			                         cd_mcd ? {cd_cap_blocks, 9'd0} : rsize[R_CD];
+			SLOT_CD:     slot_size = cd_ok ? {cd_blocks, 9'd0} : 41'd0;
 			SLOT_PRAM:   slot_size = pram_bytes;
 			default:     slot_size = 41'd0;
 		endcase
@@ -256,8 +323,16 @@ module gb_blockdev #(
 	                 S_BR_WAIT = 6'd16, S_BR_DATA = 6'd17, S_WB = 6'd18, S_WB_DONE = 6'd19,
 	                 S_FLUSH_DONE = 6'd20, S_GS = 6'd21, S_GS_DONE = 6'd22,
 	                 S_CC_ISSUE = 6'd23, S_CC_REQ = 6'd24, S_CC_WAIT = 6'd25, S_CC_DROP = 6'd26,
-	                 S_DECODE2 = 6'd27, S_CDH = 6'd28, S_CDH_DONE = 6'd29,
-	                 S_CDP_ADDR = 6'd30, S_CDP_WAIT = 6'd31, S_CDP_DATA = 6'd32;
+	                 S_DECODE2 = 6'd27,
+	                 // CD mount
+	                 S_CUE_SZ = 6'd28, S_CUE_RD = 6'd29, S_CUE_GOT = 6'd30,
+	                 S_CUE_W = 6'd31, S_CUE_W2 = 6'd32, S_CUE_W3 = 6'd33, S_CUE_B = 6'd34,
+	                 S_CUE_END = 6'd35, S_CUE_END2 = 6'd36, S_CUE_END3 = 6'd37,
+	                 S_BIN_SZ = 6'd38, S_RAW = 6'd39, S_RAW_GOT = 6'd40,
+	                 S_RAW_W = 6'd41, S_RAW_W2 = 6'd42, S_RAW_W3 = 6'd43, S_RAW_SET = 6'd44,
+	                 S_DIV_INIT = 6'd45, S_DIV = 6'd46, S_DIV_FIN = 6'd47, S_MOUNT0 = 6'd48,
+	                 // CD requests
+	                 S_AUD_SCAN = 6'd49, S_TOC_D = 6'd50, S_CUE_END4 = 6'd51;
 	reg  [5:0]  st = S_IDLE;
 	reg  [5:0]  st_after_mem;         // where to go once the SDRAM access retires
 	reg  [5:0]  cc_ret;               // where to go once a host command retires
@@ -273,6 +348,8 @@ module gb_blockdev #(
 	reg  [40:0] rq_off;               // file offset of the block
 	reg  [40:0] rq_left;              // bytes of the file region from rq_off on
 	reg         rq_aud;               // a 2352-byte CD-DA frame
+	reg         rq_toc;               // the TOC blob (generated)
+	reg  [31:0] rq_lba0;              // the LBA the fetched run starts at
 	reg  [2:0]  wait_cnt;
 	reg  [15:0] rd_word;
 	reg  [31:0] wpack;                // write: the half word waiting for its pair
@@ -331,41 +408,74 @@ module gb_blockdev #(
 	wire        cd_toc   = lba[31:16] == CD_TOC_HI;
 	wire        cd_aud   = lba[31:30] == 2'b01 && lba[29:26] != 4'hF;   // < 0x7C00_0000
 	wire [31:0] aud_rel  = {2'b00, lba[29:0]};                         // disc LBA
-	wire [31:0] aud_idx  = aud_rel - cd_aud_lba0;
-	wire        aud_in   = cd_mcd && aud_rel >= cd_aud_lba0 && aud_idx < cd_aud_frames;
-	// aud_idx * 2352 = aud_idx * (2048 + 256 + 32 + 16)
-	wire [40:0] aud_off  = {9'd0, cd_aud_off} + {aud_idx, 11'd0} + {1'b0, aud_idx, 8'd0}
-	                     + {4'b0, aud_idx, 5'd0} + {5'b0, aud_idx, 4'd0};
-	wire [40:0] cdd_lim  = cd_mcd ? {9'd0, cd_data_len} : rsize[R_CD];
-	wire [40:0] cdd_base = cd_mcd ? {9'd0, cd_data_off} : 41'd0;
+	wire [31:0] cd_s     = {2'b00, lba[31:2]};                         // data-track sector
+	wire        cd_raw   = t_dt_mode != M1_2048;
+	wire [40:0] cd_sec_off = frame_off({8'd0, t_dt_ff1} + cd_s, t_dt_mode)
+	                       + {36'd0, mode_uoff(t_dt_mode)};
 	reg  [40:0] dec_off, dec_left;
-	reg         dec_in, dec_aud;
+	reg  [31:0] dec_lba0;
+	reg         dec_in, dec_aud, dec_toc;
 	always @(*) begin
 		dec_off  = cur_off;
 		dec_left = cur_left;
+		dec_lba0 = lba;
 		dec_in   = cur_off < cur_size;
 		dec_aud  = 1'b0;
+		dec_toc  = 1'b0;
 		if (r == R_CD) begin
 			if (is_write) begin
 				dec_in = 1'b0;                     // read-only
 			end else if (cd_toc) begin
-				dec_in   = cd_mcd && lba[15:1] == 15'd0;
-				dec_off  = {31'd0, lba[0], 9'd0};
-				dec_left = 41'd1024 - {31'd0, lba[0], 9'd0};
+				dec_toc  = 1'b1;
+				dec_in   = cd_ok && lba[15:1] == 15'd0;
 			end else if (cd_aud) begin
-				dec_aud  = 1'b1;
-				dec_in   = aud_in;
-				dec_off  = aud_off;
+				dec_aud  = 1'b1;                   // S_AUD_SCAN finds the track
+				dec_in   = cd_ok && aud_rel[29:24] == 6'd0;
 				dec_left = 41'd2352;
 			end else if (lba[31:30] == 2'b00) begin
-				dec_in   = cur_off < cdd_lim;
-				dec_off  = cdd_base + cur_off;
-				dec_left = cdd_lim - cur_off;
+				dec_in   = cd_ok && t_dtrk != 7'd0 && cd_s < {8'd0, dt_secs};
+				if (cd_raw) begin
+					// one sector's 2048 user bytes out of its raw frame
+					dec_off  = cd_sec_off;
+					dec_left = 41'd2048;
+					dec_lba0 = {lba[31:2], 2'b00};
+				end else begin
+					dec_off  = {6'd0, t_dt_ff1, 11'd0} + cur_off;
+					dec_left = {6'd0, dt_secs, 11'd0} - cur_off;
+				end
 			end else begin
 				dec_in   = 1'b0;                   // other windows: zeros
 			end
 		end
 	end
+	// The TOC blob ("MCDA", what Main's mac_cd_build_blob makes for the
+	// MacLC), 16-bit word toc_w of 512, from the table
+	wire [8:0]  toc_w    = {lba[0], word[7:0]};
+	wire [8:0]  toc_e    = toc_w - 9'd8;                    // entry word
+	reg  [15:0] toc_hdr;
+	always @(*) begin
+		case (toc_w[2:0])
+			3'd0:    toc_hdr = 16'h434D;                        // "MC"
+			3'd1:    toc_hdr = 16'h4144;                        // "DA"
+			3'd2:    toc_hdr = 16'h0101;                        // version 1, 1
+			3'd3:    toc_hdr = {1'b0, t_dtrk, 1'b0, t_n};       // tracks, data track
+			3'd4:    toc_hdr = t_leadout[15:0];
+			3'd5:    toc_hdr = {8'd0, t_leadout[23:16]};
+			default: toc_hdr = 16'h0000;
+		endcase
+	end
+	reg  [15:0] toc_ent;
+	always @(*) begin
+		case (toc_e[1:0])
+			2'd0:    toc_ent = {8'd0, (t_mode == M_AUDIO) ? 8'h10 : 8'h14};
+			2'd1:    toc_ent = t_start[15:0];
+			2'd2:    toc_ent = {8'd0, t_start[23:16]};
+			default: toc_ent = t_pregap;
+		endcase
+	end
+	// An audio frame's place in the file: (disc LBA - synth) * 2352
+	wire        aud_hit  = t_mode == M_AUDIO && aud_rel[23:0] >= t_start && aud_rel[23:0] < t_end;
+	wire [40:0] aud_off  = frame_off({8'd0, aud_rel[23:0] - t_synth}, M_AUDIO);
 	// Which half of a host word holds 16-bit word `word` (see header)
 	wire        sel_hi     = ~(word[0] ^ host_le);
 	wire [15:0] din_h      = host_le ? sd_buff_din[slot] : bswap(sd_buff_din[slot]);
@@ -404,11 +514,19 @@ module gb_blockdev #(
 			rsize[1]      <= 41'd0;
 			rsize[2]      <= 41'd0;
 			dirty         <= 2'b00;
-			cd_mcd        <= 1'b0;
+			cd_ok         <= 1'b0;
+			cd_file       <= 3'd0;
+			cue_clr       <= 1'b0;
+			cue_in_v      <= 1'b0;
+			cue_eof       <= 1'b0;
+			cue_raw_v     <= 1'b0;
+			cue_fin_v     <= 1'b0;
+			tab_k         <= 7'd0;
 			rp_armed      <= 1'b0;
 			rp_cnt        <= 32'd0;
 			cd_reads      <= 8'd0;
 			rq_aud        <= 1'b0;
+			rq_toc        <= 1'b0;
 			cache_valid   <= 1'b0;
 			idle_cnt      <= 23'd0;
 		end else begin
@@ -417,6 +535,11 @@ module gb_blockdev #(
 			cc_load     <= 1'b0;
 			b_en        <= 1'b0;
 			b_we        <= 1'b0;
+			cue_clr     <= 1'b0;
+			cue_in_v    <= 1'b0;
+			cue_eof     <= 1'b0;
+			cue_raw_v   <= 1'b0;
+			cue_fin_v   <= 1'b0;
 			if (mount_req) mount_pending <= 1'b1;
 			if (rp_armed && rp_cnt != CD_REPULSE) rp_cnt <= rp_cnt + 32'd1;
 
@@ -427,6 +550,8 @@ module gb_blockdev #(
 					mount_pending <= 1'b0;
 					cache_valid   <= 1'b0;
 					rp_armed      <= 1'b0;
+					cd_ok         <= 1'b0;
+					cue_clr       <= 1'b1;
 					gs_idx        <= R_HD;
 					st            <= S_GS;
 				end else if (rp_armed && rp_cnt == CD_REPULSE) begin
@@ -468,21 +593,39 @@ module gb_blockdev #(
 				rq_off   <= dec_off;
 				rq_left  <= dec_left;
 				rq_aud   <= dec_aud;
+				rq_toc   <= dec_toc;
+				rq_lba0  <= dec_lba0;
 				rd_zero  <= 1'b0;
 				if (r == R_CD && !is_write && lba[31:30] == 2'b00 && cd_reads != 8'hFF)
 					cd_reads <= cd_reads + 8'd1;
 				st       <= S_DECODE2;
 			end
 			S_DECODE2: begin
-				// CD-DA frames are not cached: each one is a FileRead.
-				if (remote && !is_write && in_range && (rq_aud || !cache_hit))
+				// CD-DA frames are not cached: each one is a FileRead, once
+				// the table says where the frame is.
+				tab_k <= 7'd0;
+				if (rq_aud && in_range)
+					st <= S_AUD_SCAN;
+				else if (remote && !is_write && in_range && !rq_toc && !cache_hit)
 					st <= S_FETCH;
 				else
 					st <= S_START;
 			end
+			S_AUD_SCAN: begin
+				if (tab_k < t_n && aud_hit) begin
+					rq_off <= aud_off;
+					st     <= S_FETCH;
+				end else if (tab_k + 7'd1 >= t_n) begin
+					in_range <= 1'b0;              // no audio here: silence
+					st       <= S_START;
+				end else begin
+					tab_k <= tab_k + 7'd1;
+				end
+			end
 
 			// ---- mount ----
-			S_GS: issue(OP_FILE_GET_SIZE, remote_file(gs_idx), 0, 0, 0, 0, S_GS_DONE);
+			S_GS: issue(OP_FILE_GET_SIZE, (gs_idx == R_CD) ? FILE_CD : remote_file(gs_idx),
+			            0, 0, 0, 0, S_GS_DONE);
 			S_GS_DONE: begin
 				// Not selected or not there: FileStatusErrInvalidFile. A size
 				// past 2^32 sectors is clamped (scsi.v counts in 32 bits).
@@ -492,60 +635,170 @@ module gb_blockdev #(
 				if (gs_idx != R_CD) begin
 					gs_idx <= gs_idx + 2'd1;
 					st     <= S_GS;
+				end else if (cc_ok && ({cc_r2, cc_r1} != 64'd0)) begin
+					// a CD image is selected: is there a .cue next to it?
+					cd_f0_size <= (cc_r2 != 32'd0) ? 32'hFFFF_FFFF : cc_r1;
+					issue(OP_FILE_GET_SIZE, FILE_CUE, 0, 0, 0, 0, S_CUE_SZ);
 				end else begin
-					cd_mcd <= 1'b0;
-					if (cc_ok && ({cc_r2, cc_r1} >= 64'd1024))
-						st <= S_CDH;               // look for a .mcd header
-					else begin
-						mount_idx <= 2'd0;
-						mount_gap <= 5'd0;
-						st        <= S_MOUNT;
-					end
+					st <= S_MOUNT0;
 				end
 			end
 
-			// ---- CD: read the first KiB; a .mcd header says where things are ----
-			S_CDH: begin
+			// ---- CD: parse the .cue, 4 KiB at a time ----
+			S_CUE_SZ: begin
+				cue_size <= cc_r1;
+				cue_off  <= 32'd0;
+				if (cc_ok && cc_r2 == 32'd0 && cc_r1 >= 32'd4 && cc_r1 <= CUE_MAX)
+					st <= S_CUE_RD;
+				else
+					st <= S_RAW;
+			end
+			S_CUE_RD: begin
 				cache_valid <= 1'b0;
-				issue(OP_FILE_READ, remote_file(R_CD), BUF_HOST, 0, 0, 1024, S_CDH_DONE);
-			end
-			S_CDH_DONE: begin
-				cd_hk     <= 4'd0;
-				cd_hdr_ok <= cc_ok && cc_r1 == 32'd1024;
-				st        <= S_CDP_ADDR;
-			end
-			// words: 0 "MCDA", then 248.. "GBCD", version, data_off, data_len,
-			// capacity, audio_off, audio_lba0, audio_frames
-			S_CDP_ADDR: begin
-				b_en   <= 1'b1;
-				b_addr <= (cd_hk == 4'd0) ? {BUF_AW{1'b0}} : {1'b0, 10'd247 + {6'd0, cd_hk}};
-				st     <= S_CDP_WAIT;
-			end
-			S_CDP_WAIT: st <= S_CDP_DATA;
-			S_CDP_DATA: begin
-				case (cd_hk)
-					4'd0: if (b_le32 != MAGIC_MCDA) cd_hdr_ok <= 1'b0;
-					4'd1: if (b_le32 != MAGIC_GBCD) cd_hdr_ok <= 1'b0;
-					4'd2: if (b_le32 != 32'd1)      cd_hdr_ok <= 1'b0;
-					4'd3: cd_data_off   <= b_le32;
-					4'd4: cd_data_len   <= b_le32;
-					4'd5: begin
-						cd_cap_blocks <= b_le32;
-						if (b_le32 == 32'd0) cd_hdr_ok <= 1'b0;
-					end
-					4'd6: cd_aud_off    <= b_le32;
-					4'd7: cd_aud_lba0   <= b_le32;
-					default: cd_aud_frames <= b_le32;
-				endcase
-				if (cd_hk == 4'd8) begin
-					cd_mcd    <= cd_hdr_ok;
-					mount_idx <= 2'd0;
-					mount_gap <= 5'd0;
-					st        <= S_MOUNT;
+				cw          <= 10'd0;
+				if (cue_size - cue_off >= 32'd4) begin
+					// whole words only: the host may not deliver a last partial word
+					cue_len <= ((cue_size - cue_off) > {18'd0, CACHE_BYTES})
+					           ? {18'd0, CACHE_BYTES} : ((cue_size - cue_off) & ~32'd3);
+					cue_b0  <= 2'd0;
+					issue(OP_FILE_READ, FILE_CUE, BUF_HOST, cue_off, 0,
+					      ((cue_size - cue_off) > {18'd0, CACHE_BYTES})
+					      ? {18'd0, CACHE_BYTES} : ((cue_size - cue_off) & ~32'd3), S_CUE_GOT);
+				end else if (cue_size != cue_off) begin
+					// the last 1..3 bytes: read the file's last whole word
+					cue_len <= 32'd4;
+					cue_b0  <= 2'd0 - cue_size[1:0];
+					issue(OP_FILE_READ, FILE_CUE, BUF_HOST, cue_size - 32'd4, 0, 4, S_CUE_GOT);
 				end else begin
-					cd_hk <= cd_hk + 4'd1;
-					st    <= S_CDP_ADDR;
+					st <= S_CUE_END;
 				end
+			end
+			S_CUE_GOT: begin
+				if (cc_ok && cc_r1 == cue_len) begin
+					cue_off <= (cue_len == 32'd4 && cue_b0 != 2'd0) ? cue_size : cue_off + cue_len;
+					st      <= S_CUE_W;
+				end else begin
+					cnt_err <= cnt_err + 8'd1;
+					st      <= S_RAW;             // unreadable: no cue
+				end
+			end
+			S_CUE_W: begin
+				b_en   <= 1'b1;
+				b_addr <= {1'b0, cw};
+				st     <= S_CUE_W2;
+			end
+			S_CUE_W2: st <= S_CUE_W3;
+			S_CUE_W3: begin
+				cw_bytes <= b_le32;
+				cbj      <= (cw == 10'd0) ? cue_b0 : 2'd0;
+				st       <= S_CUE_B;
+			end
+			S_CUE_B: begin
+				cue_in_v <= 1'b1;
+				cue_in_b <= cw_bytes[{cbj, 3'b000} +: 8];
+				cbj      <= cbj + 2'd1;
+				if (cbj == 2'd3) begin
+					cw <= cw + 10'd1;
+					st <= ({20'd0, cw, 2'b00} + 32'd4 >= cue_len) ? S_CUE_RD : S_CUE_W;
+				end
+			end
+			S_CUE_END: begin
+				cue_eof <= 1'b1;
+				st      <= S_CUE_END2;
+			end
+			// gb_cue acts on the last line, then sets ok
+			S_CUE_END2: st <= S_CUE_END3;
+			S_CUE_END3: st <= S_CUE_END4;
+			S_CUE_END4: begin
+				if (t_ok)
+					issue(OP_FILE_GET_SIZE, FILE_BIN, 0, 0, 0, 0, S_BIN_SZ);
+				else if (cd_f0_size != cue_size)
+					st <= S_RAW;                  // the selected file, without the cue
+				else
+					st <= S_MOUNT0;               // the cue itself was selected: no CD
+			end
+			S_BIN_SZ: begin
+				// The tracks are in the .bin of the cue's name, or else in the
+				// selected file (unless that is the cue).
+				if (cc_ok && ({cc_r2, cc_r1} != 64'd0)) begin
+					cd_file    <= FILE_BIN[2:0];
+					cd_f0_size <= (cc_r2 != 32'd0) ? 32'hFFFF_FFFF : cc_r1;
+					st         <= S_DIV_INIT;
+				end else if (cd_f0_size != cue_size) begin
+					cd_file <= FILE_CD[2:0];
+					st      <= S_DIV_INIT;
+				end else begin
+					st <= S_MOUNT0;
+				end
+			end
+
+			// ---- CD without a cue: raw 2352-byte sectors or 2048-byte ones ----
+			S_RAW: begin
+				cache_valid <= 1'b0;
+				cd_file     <= FILE_CD[2:0];
+				raw_sync    <= 1'b0;
+				raw_modeb   <= 8'd0;
+				cw          <= 10'd0;
+				if (cd_f0_size >= 32'd16)
+					issue(OP_FILE_READ, FILE_CD, BUF_HOST, 0, 0, 16, S_RAW_GOT);
+				else
+					st <= S_RAW_SET;
+			end
+			S_RAW_GOT: begin
+				raw_sync <= cc_ok && cc_r1 == 32'd16;
+				st       <= S_RAW_W;
+			end
+			S_RAW_W: begin
+				b_en   <= 1'b1;
+				b_addr <= {1'b0, cw};
+				st     <= S_RAW_W2;
+			end
+			S_RAW_W2: st <= S_RAW_W3;
+			S_RAW_W3: begin
+				// sync: 00 FF FF FF  FF FF FF FF  FF FF FF 00, then the mode byte at 15
+				case (cw[1:0])
+					2'd0:    if (b_le32 != 32'hFFFF_FF00) raw_sync <= 1'b0;
+					2'd1:    if (b_le32 != 32'hFFFF_FFFF) raw_sync <= 1'b0;
+					2'd2:    if (b_le32 != 32'h00FF_FFFF) raw_sync <= 1'b0;
+					default: raw_modeb <= b_le32[31:24];
+				endcase
+				cw <= cw + 10'd1;
+				st <= (cw[1:0] == 2'd3) ? S_RAW_SET : S_RAW_W;
+			end
+			S_RAW_SET: begin
+				cue_raw_v    <= 1'b1;
+				cue_raw_mode <= !raw_sync ? M1_2048 : (raw_modeb == 8'd2) ? M2_2352 : M1_2352;
+				st           <= S_DIV_INIT;
+			end
+
+			// ---- the image's frame count, then the table is complete ----
+			S_DIV_INIT: begin
+				dv_q <= cd_f0_size;
+				dv_r <= 13'd0;
+				dv_n <= 6'd0;
+				dv_d <= mode_ss(cue_raw_v ? cue_raw_mode : t_last_mode);
+				st   <= S_DIV;
+			end
+			S_DIV: begin
+				if ({dv_r[11:0], dv_q[31]} >= {1'b0, dv_d}) begin
+					dv_r <= {dv_r[11:0], dv_q[31]} - {1'b0, dv_d};
+					dv_q <= {dv_q[30:0], 1'b1};
+				end else begin
+					dv_r <= {dv_r[11:0], dv_q[31]};
+					dv_q <= {dv_q[30:0], 1'b0};
+				end
+				dv_n <= dv_n + 6'd1;
+				if (dv_n == 6'd31) st <= S_DIV_FIN;
+			end
+			S_DIV_FIN: begin
+				cue_fin_v <= 1'b1;
+				cd_ok     <= 1'b1;
+				st        <= S_MOUNT0;
+			end
+			S_MOUNT0: begin
+				mount_idx <= 2'd0;
+				mount_gap <= 5'd0;
+				st        <= S_MOUNT;
 			end
 
 			S_MOUNT: begin
@@ -577,7 +830,7 @@ module gb_blockdev #(
 				if (cc_ok && cc_r1 != 32'd0) begin
 					cache_valid <= !rq_aud;
 					cache_r     <= r;
-					cache_lba   <= lba;
+					cache_lba   <= rq_lba0;
 					cache_len   <= (cc_r1 > {18'd0, CACHE_BYTES}) ? CACHE_BYTES : cc_r1[13:0];
 				end else begin
 					rd_zero <= 1'b1;
@@ -598,9 +851,13 @@ module gb_blockdev #(
 
 			// ---- read: SDRAM (PRAM) or the sector cache -> sd_buff ----
 			S_RD_MEM: begin
-				if (!in_range || rd_zero || (remote && cache_byte >= cache_len)) begin
+				if (!in_range || rd_zero || (remote && !rq_toc && cache_byte >= cache_len)) begin
 					rd_word <= 16'd0;
 					st      <= S_RD_PUT;
+				end else if (rq_toc) begin
+					tab_k   <= toc_e[8:2];
+					rd_word <= toc_hdr;
+					st      <= (toc_w < 9'd8) ? S_RD_PUT : S_TOC_D;
 				end else if (remote) begin
 					b_en   <= 1'b1;
 					b_addr <= {1'b0, cache_hw};
@@ -615,6 +872,10 @@ module gb_blockdev #(
 					st_after_mem <= S_RD_PUT;
 					st           <= S_MEM_DROP;
 				end
+			end
+			S_TOC_D: begin
+				rd_word <= (tab_k < t_n) ? toc_ent : 16'h0000;
+				st      <= S_RD_PUT;
 			end
 			S_BR_WAIT: st <= S_BR_DATA;       // block RAM samples b_addr on this edge
 			S_BR_DATA: begin
