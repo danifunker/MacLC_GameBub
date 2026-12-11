@@ -12,13 +12,14 @@ rtl/gamebub/maclc_gamebub.sv above the gb_debug_uart instance.
 """
 import sys
 
-FILES = ["hard disk", "PRAM", "floppy", "ROM"]
+FILES = ["hard disk", "PRAM", "floppy", "ROM"]   # preloaded-file bits (CD is on demand)
 FIXUP = ["idle", "read0", "read1", "write0", "write1", "done"]
 # gb_blockdev state codes (localparam S_* in rtl/gamebub/gb_blockdev.sv)
 BD_STATE = ["IDLE", "MOUNT", "START", "RD_MEM", "RD_PUT", "RD_WR", "RD_INC",
             "WR_WAIT", "WR_MEM", "WR_INC", "MEM_DROP", "MEM_GAP", "END",
             "DECODE", "FETCH", "FETCHED", "BR_WAIT", "BR_DATA", "WB", "WB_DONE",
-            "FLUSH_DONE", "GS", "GS_DONE", "CC_ISSUE", "CC_REQ", "CC_WAIT", "CC_DROP"]
+            "FLUSH_DONE", "GS", "GS_DONE", "CC_ISSUE", "CC_REQ", "CC_WAIT", "CC_DROP",
+            "DECODE2", "CDH", "CDH_DONE", "CDP_ADDR", "CDP_WAIT", "CDP_DATA"]
 
 
 def decode(words):
@@ -40,7 +41,7 @@ def decode(words):
     out.append("frames {}  vram queue overflows {}  cpu_reset_n {}  disk act {}  focus {}  core_reset {}".format(
         misc >> 16, misc >> 8 & 0xFF, misc >> 7 & 1, misc >> 5 & 3, misc >> 1 & 1, misc & 1))
     out.append(f"status[] {status:08X}  (10MB={status >> 4 & 1} floppy_write={status >> 14 & 1})")
-    st = cc >> 16 & 0x1F
+    st = cc >> 16 & 0x3F
     out.append("on-demand file commands: {} sent, {} failed, block device state {}".format(
         cc & 0xFFFF, cc >> 24, BD_STATE[st] if st < len(BD_STATE) else st))
     return "\n".join(out)

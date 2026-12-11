@@ -25,7 +25,7 @@
 	wire        c2_req;
 	reg         c2_busy = 1'b0, c2_done = 1'b0, c2_error = 1'b0;
 
-	localparam integer OD_FILES = 4;
+	localparam integer OD_FILES = 5;
 	integer     od_fd    [0:OD_FILES-1];
 	longint     od_size  [0:OD_FILES-1];
 	bit         od_synth_on [0:OD_FILES-1];

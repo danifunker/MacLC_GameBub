@@ -8,6 +8,8 @@
 #   sim/run_blockdev_tb.sh +no_floppy   # floppy not selected
 #   sim/run_blockdev_tb.sh +od_trace    # print every host command
 #   sim/run_blockdev_tb.sh +hd=<image>  # show a real image's first sectors
+#   sim/run_blockdev_tb.sh +no_cd       # no CD-ROM selected
+#   sim/run_blockdev_tb.sh +cd=<x.mcd>  # a .mcd CD (see sim/make_test_cd.py)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

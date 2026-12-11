@@ -9,13 +9,21 @@
 //   sim/run_blockdev_tb.sh +no_floppy  # floppy not selected
 //   sim/run_blockdev_tb.sh +hd=<image> # print the first sectors of a real
 //                                      # image as the Mac receives them
+//   sim/run_blockdev_tb.sh +no_cd      # no CD selected
+//   sim/run_blockdev_tb.sh +cd=<dir>/testcd.mcd
+//                                      # CD-ROM from a .mcd made by
+//                                      # scripts/make_cd_image.py from the
+//                                      # sim/make_test_cd.py disc (default: a
+//                                      # generated plain 2048-byte image)
 //
 // Checks: sizes and mounts (a 40 MiB hard disk, past the old 18.5 MiB cap,
 // and a DiskCopy-sized floppy that ends mid-sector), sequential and random
 // reads through the read cache, the zero padding past the end of an image,
 // out-of-range sectors, writes (data, cache coherency, the partial last
-// sector, which must not grow the file), the delayed FileFlush, and a
-// re-mount after CoreHalt/CoreRun.
+// sector, which must not grow the file), the delayed FileFlush, a
+// re-mount after CoreHalt/CoreRun, and the CD-ROM: data, TOC blob and
+// 2352-byte CD-DA frames, and the second presentation after a quiet minute
+// (shortened here).
 // ============================================================================
 `timescale 1ps/1ps
 `default_nettype none
@@ -25,6 +33,8 @@ module tb_blockdev;
 	localparam integer VDNUM = 7;
 	localparam longint HD_SIZE = 64'd41943040 + 64'd700;   // 40 MiB + a partial sector
 	localparam longint FD_SIZE = 64'd1474644;              // 1.44 MB + DiskCopy header
+	localparam longint CD_FLAT = 64'd2048 * 333;           // plain 2048-byte image
+	localparam integer CD_REPULSE = 300000;
 
 	reg clk_sys = 1'b0;
 	always #15385 clk_sys = ~clk_sys;                       // 32.5 MHz
@@ -138,7 +148,7 @@ module tb_blockdev;
 	wire                sd_buff_wr, img_readonly;
 	wire [63:0]         img_size;
 
-	gb_blockdev #(.VDNUM(VDNUM), .FLUSH_IDLE(20000)) bd (
+	gb_blockdev #(.VDNUM(VDNUM), .FLUSH_IDLE(20000), .CD_REPULSE(CD_REPULSE)) bd (
 		.clk (clk_sys), .reset (reset),
 		.file_present (file_present), .host_le (host_le), .mount_req (mount_req),
 		.sd_lba_flat (sd_lba_flat), .sd_rd (sd_rd), .sd_wr (sd_wr), .sd_ack (sd_ack),
@@ -178,7 +188,21 @@ module tb_blockdev;
 	endfunction
 
 	reg [15:0] rd_data [0:255];
-	always @(posedge clk_sys) if (sd_buff_wr) rd_data[sd_buff_addr[7:0]] <= sd_buff_dout;
+	reg [15:0] rd_big  [0:2047];                       // CD-DA frames: 1176 words
+	integer    rd_words = 0;
+	always @(posedge clk_sys) if (sd_buff_wr) begin
+		rd_data[sd_buff_addr[7:0]]  <= sd_buff_dout;
+		rd_big[sd_buff_addr[10:0]]  <= sd_buff_dout;
+		rd_words                    <= rd_words + 1;
+	end
+
+	// The sim/make_test_cd.py disc: bytes as functions of disc LBA and offset.
+	function automatic [7:0] cd_data_byte(input longint lba, input longint i);
+		cd_data_byte = 8'((lba * 7 + i * 13 + (i >> 8)) & 255) ^ 8'h5A;
+	endfunction
+	function automatic [7:0] cd_audio_byte(input longint lba, input longint i);
+		cd_audio_byte = 8'((lba * 11 + i * 3 + (i >> 7)) & 255);
+	endfunction
 
 	task automatic sector_io(input integer slot, input bit wr, input [31:0] lba);
 		sd_lba_flat[slot*32 +: 32] = lba;
@@ -207,7 +231,45 @@ module tb_blockdev;
 	endtask
 
 	task automatic wait_idle();
-		do @(posedge clk_sys); while (bd.st != 5'd0 || c2_req);
+		do @(posedge clk_sys); while (bd.st != 6'd0 || c2_req);
+	endtask
+
+	// CD data: 512-byte piece n of the data track.
+	task automatic cd_data_check(input [31:0] n, input bit mcd, input string what);
+		integer j, bad;
+		reg [15:0] exp;
+		longint lba, i;
+		sector_io(4, 1'b0, n);
+		bad = 0;
+		for (j = 0; j < 256; j = j + 1) begin
+			lba = n / 4;
+			i   = (n % 4) * 512 + 2 * j;
+			if (mcd) exp = (lba < 300) ? {cd_data_byte(lba, i + 1), cd_data_byte(lba, i)} : 16'h0000;
+			else     exp = {disk_byte(4, longint'(n) * 512 + 2*j + 1), disk_byte(4, longint'(n) * 512 + 2*j)};
+			if (rd_data[j] !== exp) begin
+				if (bad < 3) $display("TB:   %s n %0d word %0d: got %04h want %04h", what, n, j, rd_data[j], exp);
+				bad = bad + 1;
+			end
+		end
+		check(bad == 0, $sformatf("%s: n %0d, %0d of 256 words wrong", what, n, bad));
+	endtask
+
+	// CD-DA: one whole frame at disc LBA d (zeros unless `sound`).
+	task automatic cd_audio_check(input integer d, input bit sound, input string what);
+		integer j, bad, w0;
+		reg [15:0] exp;
+		w0 = rd_words;
+		sector_io(4, 1'b0, 32'h4000_0000 + d);
+		check(rd_words - w0 == 1176, $sformatf("%s: frame %0d took %0d words, want 1176", what, d, rd_words - w0));
+		bad = 0;
+		for (j = 0; j < 1176; j = j + 1) begin
+			exp = sound ? {cd_audio_byte(d, 2*j + 1), cd_audio_byte(d, 2*j)} : 16'h0000;
+			if (rd_big[j] !== exp) begin
+				if (bad < 3) $display("TB:   %s frame %0d word %0d: got %04h want %04h", what, d, j, rd_big[j], exp);
+				bad = bad + 1;
+			end
+		end
+		check(bad == 0, $sformatf("%s: frame %0d, %0d of 1176 words wrong", what, d, bad));
 	endtask
 
 	task automatic write_sector(input integer slot, input [31:0] lba, input [7:0] seed);
@@ -222,6 +284,8 @@ module tb_blockdev;
 	reg [31:0] r;
 	integer    i, n0, f0;
 	longint    sz0;
+	string     cd_path = "";
+	bit        cd_mcd, no_cd;
 	initial begin
 		host_be = $test$plusargs("host_be");
 		od_latency_ps = 2_000_000;                        // 2 us: keep the bench fast
@@ -236,7 +300,7 @@ module tb_blockdev;
 				mem_write(32'h10A0_0000, host_be ? 32'h350E_ACF0 : 32'hF0AC_0E35);
 				host_cmd(16'h0102, 0, r);
 				host_cmd(16'h0100, 0, r);
-				do @(posedge clk_sys); while (mount_count[2] == 0 || bd.st != 5'd0);
+				do @(posedge clk_sys); while (mount_count[2] == 0 || bd.st != 6'd0);
 				for (i = 0; i < 3; i = i + 1) begin
 					sector_io(0, 1'b0, i);
 					$display("TB: %s lba %0d: %04h %04h %04h %04h %04h %04h %04h %04h", path, i,
@@ -247,6 +311,10 @@ module tb_blockdev;
 		end
 		od_synth(0, HD_SIZE);
 		if (!$test$plusargs("no_floppy")) od_synth(2, FD_SIZE);
+		no_cd = $test$plusargs("no_cd");
+		if ($value$plusargs("cd=%s", cd_path)) od_open(4, cd_path);
+		else if (!no_cd)                       od_synth(4, CD_FLAT);
+		cd_mcd = cd_path != "";
 
 		repeat (5) @(posedge clk_sys);
 		reset = 1'b0;
@@ -256,11 +324,67 @@ module tb_blockdev;
 		mem_write(32'h10A0_0000, host_be ? 32'h350E_ACF0 : 32'hF0AC_0E35);
 		host_cmd(16'h0102, 0, r);                         // SetupComplete
 		host_cmd(16'h0100, 0, r);                         // CoreRun -> mount
-		do @(posedge clk_sys); while (mount_count[2] == 0 || bd.st != 5'd0);
+		do @(posedge clk_sys); while (mount_count[2] == 0 || bd.st != 6'd0);
 		repeat (10) @(posedge clk_sys);
-		$display("TB: host_le=%0d mounts: hd=%0d (%0d B) pram=%0d (%0d B) floppy=%0d (%0d B)",
+		$display("TB: host_le=%0d mounts: hd=%0d (%0d B) pram=%0d (%0d B) floppy=%0d (%0d B) cd=%0d (%0d B)",
 		         host_le, mount_count[0], mounted_size[0], mount_count[2], mounted_size[2],
-		         mount_count[6], mounted_size[6]);
+		         mount_count[6], mounted_size[6], mount_count[4], mounted_size[4]);
+		if (no_cd) begin
+			// No CD selected: the drive stays empty and reads give zeros.
+			check(mount_count[4] == 0, "unselected CD not mounted");
+			repeat (CD_REPULSE + 100) @(posedge clk_sys);
+			check(mount_count[4] == 0, "unselected CD not presented later");
+			sector_io(4, 1'b0, 32'd0);
+			check(rd_data[0] == 16'h0000 && rd_data[255] == 16'h0000, "unselected CD reads zeros");
+			cd_audio_check(450, 1'b0, "unselected CD audio is silent");
+		end else begin
+		check(mount_count[4] == 1 && mounted_size[4] == (cd_mcd ? 64'd614400 : CD_FLAT),
+		      "CD mounted with its data-track size");
+
+		// ---- CD-ROM ----
+		// Nothing read yet: the CD is presented again after the quiet period.
+		repeat (CD_REPULSE + 100) @(posedge clk_sys);
+		wait_idle();
+		check(mount_count[4] == 2 && mounted_size[4] == (cd_mcd ? 64'd614400 : CD_FLAT),
+		      "CD presented again when the Mac has not read it");
+		n0 = od_n_read;
+		for (i = 0; i < 12; i = i + 1) cd_data_check(i, cd_mcd, "cd data sequential");
+		check(od_n_read - n0 == 2, $sformatf("CD read cache: %0d FileReads for 12 blocks", od_n_read - n0));
+		cd_data_check(1199, cd_mcd, "cd data last block");
+		cd_data_check(cd_mcd ? 1200 : 32'(CD_FLAT / 512), cd_mcd, "cd data past the end");
+		cd_data_check(517, cd_mcd, "cd data random");
+		// The TOC blob: a .mcd's first KiB, zeros for a plain image.
+		sector_io(4, 1'b0, 32'h7FFF_0000);
+		if (cd_mcd) begin
+			check(rd_data[0] == 16'h434D && rd_data[1] == 16'h4144, "CD blob magic MCDA");
+			check(rd_data[3] == 16'h0103, $sformatf("CD blob: 3 tracks, data track 1 (%04h)", rd_data[3]));
+			check(rd_data[4] == 16'd700, $sformatf("CD blob: lead-out 700 (%0d)", rd_data[4]));
+			check(rd_data[12] == 16'h0010 && rd_data[13] == 16'd450 && rd_data[15] == 16'd150,
+			      "CD blob: track 2 audio at 450, pregap 150");
+		end else
+			check(rd_data[0] == 16'h0000 && rd_data[1] == 16'h0000, "no CD blob in a plain image");
+		sector_io(4, 1'b0, 32'h7FFF_0001);
+		if (cd_mcd) check(rd_data[240] == 16'h4247 && rd_data[241] == 16'h4443, "CD blob second half (GBCD)");
+		// CD-DA frames: whole 2352-byte frames, silence outside audio tracks.
+		cd_audio_check(450, cd_mcd, "cd audio track 2 start");
+		cd_audio_check(451, cd_mcd, "cd audio next frame");
+		cd_audio_check(599, cd_mcd, "cd audio track 2 end");
+		cd_audio_check(600, cd_mcd, "cd audio track 3");
+		cd_audio_check(699, cd_mcd, "cd audio last frame");
+		cd_audio_check(300, 1'b0,   "cd audio pregap is silent");
+		cd_audio_check(449, 1'b0,   "cd audio pregap end is silent");
+		cd_audio_check(700, 1'b0,   "cd audio past the lead-out");
+		cd_audio_check(100, 1'b0,   "cd audio inside the data track");
+		cd_data_check(5, cd_mcd, "cd data after audio");
+		read_check(0, 0, 32'd5, "hd after cd traffic");
+		// Writes to the CD are ignored.
+		n0 = od_n_write;
+		write_sector(4, 32'd3, 8'h33);
+		check(od_n_write == n0, "CD write ignored");
+		// The Mac has read the CD: no second presentation this time.
+		repeat (CD_REPULSE + 100) @(posedge clk_sys);
+		check(mount_count[4] == 2, "CD not presented again once read");
+		end
 		check(host_le == !host_be, "byte order detection");
 		check(mount_count[0] == 1 && mounted_size[0] == HD_SIZE, "hard disk mounted with its size");
 		check(mount_count[2] == 1 && mounted_size[2] == 0, "PRAM presented empty");
@@ -340,6 +464,7 @@ module tb_blockdev;
 		do @(posedge clk_sys); while (mount_count[0] < 2);
 		wait_idle();
 		check(mount_count[0] == 2 && mounted_size[0] == HD_SIZE, "re-mount after halt/run");
+		check(mount_count[4] == (no_cd ? 0 : 3), "CD re-mounted after halt/run");
 		read_check(0, 0, 32'd101, "hd written sector after re-mount");
 
 		$display("TB: commands: %0d GetSize, %0d Read (%0d B), %0d Write (%0d B), %0d Flush, %0d bad; blockdev errors %0d",

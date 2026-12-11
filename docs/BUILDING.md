@@ -146,6 +146,9 @@ Disk images go anywhere on the card; the core asks for them when it starts:
   small placeholder image.
 * **Floppy Disk**: `.dsk`/`.image` (raw or DiskCopy 4.2), up to 1.44 MB.
   "Floppy Writes" must be on before the Mac can write to it.
+* **CD-ROM**: `.iso`/`.toast`/`.cdr` (2048-byte sectors) as they are, or a
+  `.mcd` made by `scripts/make_cd_image.py` from a `.cue`/`.bin` set (data
+  plus CD audio tracks). The `.mcd` layout is documented in that script.
 
 Both disks are `on_demand` files: the core reads and writes sectors on the
 card while the Mac runs, and asks the firmware to flush after a quarter of

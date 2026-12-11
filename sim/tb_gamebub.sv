@@ -23,6 +23,9 @@
 //   +rom=<file>     Mac LC ROM (default ../MacLC_MiSTer/releases/boot0.rom)
 //   +hd=<file>      hard disk image (optional; any size)
 //   +floppy=<file>  floppy image (optional)
+//   +cd=<file>      CD-ROM image (optional): .iso/.toast, or a .mcd from
+//                   scripts/make_cd_image.py; prints the CD audio engine's
+//                   TOC once it has read it
 //   +od_latency_us=<n>  host latency per on-demand command (default 50)
 //   +od_read_latency_us=<n>  extra latency per FileRead (a far seek on the card)
 //   +od_trace       print every on-demand command
@@ -560,6 +563,19 @@ module tb_gamebub;
 		end
 	end
 
+	// CD: report the audio engine's TOC once it has read it (+cd=).
+	bit cd_toc_seen = 1'b0;
+	always @(posedge clk_sys)
+		if (!cd_toc_seen && dut.mac.dataController.scsi.cdrom_target.g_cd_audio.cd_audio_i.toc_ready) begin
+			cd_toc_seen = 1'b1;
+			$display("TB CD: TOC ready: valid=%0d tracks=%0d lead-out=%0d disc_audio=%0d img_blocks=%0d",
+			         dut.mac.dataController.scsi.cdrom_target.g_cd_audio.cd_audio_i.toc_valid,
+			         dut.mac.dataController.scsi.cdrom_target.g_cd_audio.cd_audio_i.n_tracks,
+			         dut.mac.dataController.scsi.cdrom_target.g_cd_audio.cd_audio_i.leadout_lba,
+			         dut.mac.dataController.scsi.cdrom_target.g_cd_audio.cd_audio_i.disc_audio,
+			         dut.mac.dataController.scsi.cdrom_target.img_blocks);
+		end
+
 	always @(posedge clk_sys) begin
 		vbl_d <= v_vblank;
 		hbl_d <= v_hblank;
@@ -602,13 +618,14 @@ module tb_gamebub;
 	// -------------------------------------------------------------------
 	// The MCU's core-load sequence
 	// -------------------------------------------------------------------
-	string rom_path, hd_path, floppy_path, nvr_path;
+	string rom_path, hd_path, floppy_path, cd_path, nvr_path;
 	integer len, ram_mb;
 	reg [31:0] r;
 	initial begin
 		if (!$value$plusargs("rom=%s", rom_path)) rom_path = "../MacLC_MiSTer/releases/boot0.rom";
 		if (!$value$plusargs("hd=%s", hd_path)) hd_path = "";
 		if (!$value$plusargs("floppy=%s", floppy_path)) floppy_path = "";
+		if (!$value$plusargs("cd=%s", cd_path)) cd_path = "";
 		if (!$value$plusargs("nvr=%s", nvr_path)) nvr_path = "";
 		if ($test$plusargs("host_be")) host_be = 1'b1;
 		if (!$value$plusargs("frames=%d", max_frames)) max_frames = 400;
@@ -643,6 +660,7 @@ module tb_gamebub;
 		// The disks are on_demand: nothing is loaded, the core asks for sectors.
 		if (hd_path != "")     od_open(0, hd_path);
 		if (floppy_path != "") od_open(2, floppy_path);
+		if (cd_path != "")     od_open(4, cd_path);
 		if ($test$plusargs("stop_after_load")) begin
 			$display("TB: +stop_after_load, done");
 			$finish;

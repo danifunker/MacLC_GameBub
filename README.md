@@ -28,7 +28,8 @@ You need:
 2. Copy your ROM into that folder as `MacLC.rom`.
 3. Put disk images anywhere on the card (a `mac/` folder works).
 4. Start "Macintosh LC" from the Game Bub menu. It asks for a hard disk
-   first, then a floppy. A bootable floppy boots before the hard disk.
+   first, then a floppy, then a CD. A bootable floppy boots before the hard
+   disk.
 
 Disks:
 * **Hard disk** (`.hda`/`.img`/`.vhd`): any size up to FAT32's 4 GiB file
@@ -36,6 +37,14 @@ Disks:
   any small placeholder image.
 * **Floppy** (`.dsk`/`.image`, raw or DiskCopy 4.2): up to 1.44 MB. Turn on
   **Floppy Writes** in the settings before the Mac writes to it.
+* **CD-ROM** (SCSI ID 3, read-only): a plain 2048-byte image (`.iso`,
+  `.toast`, `.cdr`) works as it is. A disc with audio tracks, or a raw
+  `.bin`, must first be turned into one `.mcd` file on a computer, because
+  the Game Bub cannot read `.cue` sheets:
+  `python3 scripts/make_cd_image.py "My Disc.cue"`. The Mac needs Apple's
+  CD-ROM software (Apple CD-ROM, Foreign File Access, Audio CD Access) to
+  use it. Using the hard disk while an audio track plays may make the music
+  skip: the Game Bub keeps only one disk file open at a time.
 * Disk writes go to the card **as the Mac makes them**, and are flushed once
   the disks have been idle for a quarter of a second. PRAM (the Mac's
   settings and clock) is still saved only when you exit the core normally,

@@ -33,6 +33,15 @@
 			"user_selected": true,
 			"optional": true,
 			"on_demand": true
+		},
+		{
+			"id": 4,
+			"label": "CD-ROM",
+			"extensions": ["iso", "toast", "cdr", "mcd"],
+			"user_selected": true,
+			"optional": true,
+			"read_only": true,
+			"on_demand": true
 		}
 	]
 }

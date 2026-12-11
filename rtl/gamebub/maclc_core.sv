@@ -166,7 +166,7 @@ module maclc_core #(
 	localparam SCSI_DEVS = 2;          // SCSI block devices -> slots 0,1
 	localparam VD_PRAM    = 2;         // PRAM NVRAM save image -> slot 2
 	localparam VD_TOOLBOX = 3;         // BlueSCSI Toolbox shared folder -> slot 3 (never mounted here)
-	localparam VD_CDROM   = 4;         // CD-ROM image (SCSI ID 3) -> slot 4 (never mounted here)
+	localparam VD_CDROM   = 4;         // CD-ROM image (SCSI ID 3) -> slot 4 (gb_blockdev, on demand)
 	localparam VD_CD_TOOLBOX = 5;      // BlueSCSI Toolbox CD Changer control -> slot 5 (never mounted)
 	localparam VD_FLOPPY_INT = 6;      // floppy image -> slot 6
 
@@ -216,9 +216,10 @@ module maclc_core #(
 	wire        cdtb_ack     = sd_ack[VD_CD_TOOLBOX];
 	wire        cdtb_mounted = img_mounted[VD_CD_TOOLBOX];
 
-	// CD-ROM (SCSI ID 3) slot (4): read-only. Nothing mounts it on Game Bub
-	// (a CD image cannot be loaded whole into memory), so the drive reports
-	// no media; status[18] can still remove it from the bus entirely.
+	// CD-ROM (SCSI ID 3) slot (4): read-only, served on demand by
+	// gb_blockdev (data, TOC blob and CD-DA frames, as MiSTer's Main does);
+	// with no CD selected the drive reports no media. status[18] can still
+	// remove it from the bus entirely.
 	wire [31:0] cd_lba;
 	wire        cd_rd;
 	wire [15:0] cd_buff_din;
