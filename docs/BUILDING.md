@@ -171,7 +171,7 @@ yet: on 5.032, drop that waiver when running it by hand.
 See `docs/PORT_PLAN.md` §5. In order of cost:
 * **PMOD debug beacon.** Connect a 3.3 V USB-serial adapter's RX to PMOD pin 3
   and GND to GND, and open a terminal at 115200 8N1. Every 0.5 s the core
-  prints a line of eight hex words, described in `rtl/gamebub/maclc_gamebub.sv`
+  prints a line of nine hex words, described in `rtl/gamebub/maclc_gamebub.sv`
   above `gb_debug_uart`. The first word starting `4842` means the core is
   alive.
 * **Mac serial port.** PMOD pin 1 is the Mac's modem-port TxD and pin 2 its
