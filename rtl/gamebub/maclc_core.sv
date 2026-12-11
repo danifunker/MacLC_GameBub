@@ -569,9 +569,18 @@ module maclc_core #(
 	// NuBus/PDS slot space ($F1000000-$FEFFFFFF): ack with open-bus $FFFF
 	// (the LBMacTwo hardware-validated empty-slot path).
 	wire        slot_space = (cpuAddrFullHi >= 8'hF1) && (cpuAddrFullHi <= 8'hFE);
-	// SCSI pseudo-DMA: async DTACK gated by DREQ, bus error after ~250 ms.
-	localparam SDMA_TIMEOUT = 23'd8125000;  // ~250 ms @ 32.5 MHz
-	reg [22:0] sdma_stall_ctr = 23'd0;
+	// SCSI pseudo-DMA: async DTACK gated by DREQ, bus error after ~4 s.
+	// The SCSI target holds REQ (so DREQ, so DTACK) until the sector the Mac
+	// wants has been fetched. On MiSTer that takes well under a millisecond
+	// and the MiSTer core used a 250 ms limit. On Game Bub the disks are read
+	// on demand from the card, and a read far into a large image makes the
+	// firmware's FAT layer walk the cluster chain from the start of the file:
+	// hundreds of card reads for a 700 MB image, which can pass 250 ms. The
+	// bus error then crashes the Mac during boot (seen on hardware,
+	// 2026-12-10). The CPU is frozen in the bus cycle for the whole wait, so
+	// nothing else times out; this only bounds a truly wedged transfer.
+	localparam [26:0] SDMA_TIMEOUT = 27'd130_000_000;  // ~4 s @ 32.5 MHz
+	reg [26:0] sdma_stall_ctr = 27'd0;
 	reg        sdma_berr      = 1'b0;
 	always @(posedge clk_sys) begin
 		if (!_cpuReset) begin
@@ -581,11 +590,26 @@ module maclc_core #(
 			sdma_stall_ctr <= 0;
 			sdma_berr      <= 0;
 		end else if (selectSCSIDMA && !scsiDREQ && !sdma_berr) begin
-			sdma_stall_ctr <= sdma_stall_ctr + 23'd1;
+			sdma_stall_ctr <= sdma_stall_ctr + 27'd1;
 			if (sdma_stall_ctr == SDMA_TIMEOUT) sdma_berr <= 1'b1;   // held until AS deasserts
 		end else if (selectSCSIDMA)
 			sdma_stall_ctr <= 0;     // DREQ arrived
 	end
+`ifndef SYNTHESIS
+	// Simulation: report every pseudo-DMA wait longer than 10 ms, and any
+	// bus error, so latency tests can see how close a read came to the limit.
+	reg [26:0] sdma_last = 27'd0;
+	reg        sdma_berr_d = 1'b0;
+	always @(posedge clk_sys) begin
+		sdma_berr_d <= sdma_berr;
+		if (!_cpuAS && selectSCSIDMA && !scsiDREQ) sdma_last <= sdma_stall_ctr;
+		else begin
+			if (sdma_last > 27'd325_000) $display("SDMA wait %0d ms", sdma_last / 32500);
+			sdma_last <= 27'd0;
+		end
+		if (sdma_berr && !sdma_berr_d) $display("SDMA BUS ERROR after %0d ms", sdma_stall_ctr / 32500);
+	end
+`endif
 
 	assign      _cpuVPA = fc7_iack ? 1'b0 : ((fc7_berr || slot_space || pds_card_sel) ? 1'b1 : ~(!_cpuAS && cpuAddr[23:21] == 3'b111 && !selectVRAM && !selectSCSIDMA));
 	assign      _cpuDTACK = fc7_berr ? 1'b1 :
