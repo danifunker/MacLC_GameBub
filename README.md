@@ -33,13 +33,13 @@ You need:
 Disks:
 * **Hard disk** (`.hda`/`.img`/`.vhd`): any size up to FAT32's 4 GiB file
   limit. The firmware insists on a hard disk, so for floppy-only use pick
-  any small placeholder image. A PRAM file `<diskname>.nvr` is created next
-  to it.
+  any small placeholder image.
 * **Floppy** (`.dsk`/`.image`, raw or DiskCopy 4.2): up to 1.44 MB. Turn on
   **Floppy Writes** in the settings before the Mac writes to it.
 * Disk writes go to the card **as the Mac makes them**, and are flushed once
   the disks have been idle for a quarter of a second. PRAM (the Mac's
-  settings and clock) is still saved only when you exit the core normally.
+  settings and clock) is still saved only when you exit the core normally,
+  to `MacLC.nvr` in the core's folder; every disk shares it.
 * Apple HD SC Setup refuses the emulated drive. Format new disks with Lido,
   or start from a prepared image.
 

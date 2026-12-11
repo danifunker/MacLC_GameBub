@@ -20,8 +20,7 @@
 		{
 			"id": 1,
 			"label": "PRAM",
-			"extensions": ["nvr"],
-			"dependent_on_0": true,
+			"filename": "MacLC.nvr",
 			"optional": true,
 			"initialize": true,
 			"address": "0x10A80000",

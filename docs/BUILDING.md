@@ -142,15 +142,16 @@ its disks with the on-demand file commands of framework v1.1.0
 
 Disk images go anywhere on the card; the core asks for them when it starts:
 * **Hard Disk**: `.hda`/`.img`/`.vhd`, any size up to FAT32's 4 GiB file
-  limit. A PRAM file `<diskname>.nvr` is created next to it. The firmware
-  always asks for one; for floppy-only use pick a small placeholder image.
+  limit. The firmware always asks for one; for floppy-only use pick a
+  small placeholder image.
 * **Floppy Disk**: `.dsk`/`.image` (raw or DiskCopy 4.2), up to 1.44 MB.
   "Floppy Writes" must be on before the Mac can write to it.
 
 Both disks are `on_demand` files: the core reads and writes sectors on the
 card while the Mac runs, and asks the firmware to flush after a quarter of
 a second without disk activity. PRAM is still copied in at start and saved
-**when you exit the core normally**.
+**when you exit the core normally**, to `MacLC.nvr` in the core's folder
+(one file shared by every disk; created on the first exit).
 
 ### Controls (from the Pocket port)
 | Button | Mouse mode | Keyboard mode |
