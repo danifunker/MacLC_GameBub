@@ -24,6 +24,7 @@
 //   +hd=<file>      hard disk image (optional; any size)
 //   +floppy=<file>  floppy image (optional)
 //   +od_latency_us=<n>  host latency per on-demand command (default 50)
+//   +od_read_latency_us=<n>  extra latency per FileRead (a far seek on the card)
 //   +od_trace       print every on-demand command
 //   +nvr=<file>     PRAM image (optional; otherwise 512 x 0xFF like the MCU)
 //   +host_be        pack file bytes big-endian (default: little-endian)
@@ -634,6 +635,7 @@ module tb_gamebub;
 		begin : od_args
 			integer us;
 			if ($value$plusargs("od_latency_us=%d", us)) od_latency_ps = longint'(us) * 1_000_000;
+			if ($value$plusargs("od_read_latency_us=%d", us)) od_read_latency_ps = longint'(us) * 1_000_000;
 		end
 
 		load_file(3, rom_path, 32'h10A0_0000, 0, 0, len);

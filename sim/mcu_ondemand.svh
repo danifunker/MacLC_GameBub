@@ -33,6 +33,7 @@
 	bit [7:0]   od_ovl2 [longint];          // written bytes, file 2
 	reg [7:0]   od_win  [0:65535];          // bytes of the current FileRead
 	longint     od_latency_ps = 50_000_000; // 50 us per command
+	longint     od_read_latency_ps = 0;     // extra, FileRead only (a far seek on the card)
 	integer     od_n_size = 0, od_n_read = 0, od_n_write = 0, od_n_flush = 0, od_n_bad = 0;
 	longint     od_bytes_read = 0, od_bytes_written = 0;
 	bit         od_trace = 1'b0;
@@ -120,6 +121,7 @@
 				mem_read(32'hF000_100C, p3);
 				mem_read(32'hF000_1010, p4);
 				mem_read(32'hF000_1014, cnt);
+				if (op[15:0] == 16'h0402 && od_read_latency_ps > 0) #(od_read_latency_ps);
 				st = 32'd0; r1 = 32'd0; r2 = 32'd0; err = 1'b0;
 				case (op[15:0])
 				16'h0400: begin   // FileGetSize(id) -> status, size lo, size hi
