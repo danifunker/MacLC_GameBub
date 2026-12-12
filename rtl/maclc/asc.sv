@@ -138,6 +138,10 @@ module asc(
 	                        (count_a == 0) || (count_a >= 11'd1023),
 	                        (count_a < 512)};
 
+	// One clock after a FIFO push, when count_a (and so fifo_stat) is updated.
+	reg push_d;
+	always @(posedge clk) push_d <= !reset && fifo_a_push;
+
 	integer i;
 	always @(posedge clk) begin
 		sample_tick <= 1'b0;
@@ -190,16 +194,23 @@ module asc(
 				endcase
 			end
 
-			// IRQ: half-empty FIFO A. MAME re-evaluates this once per OUTPUT
-			// SAMPLE (in sound_stream_update), not every clock. Re-asserting every
-			// clock would re-interrupt the CPU before its ISR can RTE — an
-			// interrupt storm that hangs the boot once the chime driver unmasks
-			// the ASC IRQ. So only (re)assert on the sample tick; a FIFOSTAT read
-			// clears it and it then stays low until the next tick (~1460 clocks).
-			if (reg_read && addr[3:0] == 4'h4)
-				irq <= 1'b0;
-			else if (pop_tick && (count_a < 512))
+			// IRQ: a LEVEL, as MAME asc_v8 has it (checked there against a real
+			// Mac LC with ASCTester):
+			//  - (re)asserted at each output sample while FIFO A is below half;
+			//  - a FIFOSTAT read drops it ONLY when the FIFO is at/above half;
+			//  - a FIFO write drops it when the status byte then reads 0
+			//    (neither half-empty nor empty/full).
+			// The old model dropped it on EVERY FIFOSTAT read, raised it again at
+			// the next sample, and nothing but a FIFOSTAT read ever dropped it.
+			// With the pseudo-VIA edge-latching the line, a driver that refills
+			// without reading $804 left it high for good and never got another
+			// interrupt. The pseudo-VIA now follows this level, as the V8 does.
+			if (pop_tick && (count_a <= 512))         // below half after this pop
 				irq <= 1'b1;
+			else if (reg_read && addr[3:0] == 4'h4 && !fifo_stat[0])
+				irq <= 1'b0;
+			else if (push_d && fifo_stat == 8'h00)
+				irq <= 1'b0;
 		end
 	end
 

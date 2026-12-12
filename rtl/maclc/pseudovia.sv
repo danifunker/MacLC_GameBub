@@ -98,7 +98,6 @@ reg [7:0] ier;          // IER (shared between native $13 and compat reg 14, per
 // poison for a warm boot inheriting a live slot_ier.
 reg  vbl_flag_n = 1'b1;   // slot-status bit 6 (active low)
 reg  vbl_lvl_d  = 1'b0;
-reg  asc_irq_d  = 1'b0;   // for the MAME edge-latch of IFR bit 4
 wire [7:0] slot_status = {1'b0, vbl_flag_n, ~slot_irq, 1'b1, 3'b111, 1'b1};
 
 // Slot/VBL summary, gated by the slot IER ($12) -> IFR bit 1 (any slot).
@@ -112,10 +111,12 @@ wire any_slot_irq = |slot_irqs_masked;
 //   contradicted MAME pseudovia.cpp, where scsi_irq_w owns bit 3 and slot
 //   sources live in slot_status + the bit-1 summary; the slot input is tied
 //   0 in both tops, so nothing depended on the old mapping.)
-// bit 4 (ASC) is the LATCHED ifr[4] — MAME asc_irq_w edge-latches it and only
-// a guest W1C clears it (see the edge logic in the clocked block below); the
-// SCSI bits and the slot summary stay LEVEL (MAME scsi_irq_w/scsi_drq_w and
-// recalc — and the LBMacTwo edge-model deadlock lesson).
+// bit 4 (ASC) is a LEVEL on the V8: MAME's v8_pseudovia_device::asc_irq_w sets
+// and clears it with the ASC line, and its reg-$03 write ignores bit 4 ("ASC
+// IRQ is level triggered, so writing a 1 here should be a NOP"). The generic
+// RBV edge latch (pseudovia_device::asc_irq_w) is NOT the LC's. The SCSI bits
+// and the slot summary are level too (MAME scsi_irq_w/scsi_drq_w and recalc —
+// and the LBMacTwo edge-model deadlock lesson).
 wire [7:0] ifr_live = { ifr[7], ifr[6], ifr[5], ifr[4], scsi_irq, ifr[2], any_slot_irq, scsi_drq };
 
 // MAME: IRQ asserts when (IFR & IER[$13] & 0x1B) != 0. The main IER ($13)
@@ -148,7 +149,6 @@ always @(posedge clk_sys) begin
         video_config <= 8'h03;  // Default to 8bpp mode
         vbl_flag_n <= 1'b1;
         vbl_lvl_d  <= 1'b0;
-        asc_irq_d  <= 1'b0;
     end else if (soft_rst) begin
         // RESET instruction: interrupt state only (see the port comment).
         ifr        <= 8'h00;
@@ -182,17 +182,15 @@ always @(posedge clk_sys) begin
         // IRQ fired" but couldn't tell WHICH source, and any handler that
         // dispatched off IFR[4] / IFR[3] saw 0 and fell through to a wrong
         // path.
-        // ★ ASC = EDGE-LATCHED per MAME asc_irq_w (2026-08-08): set on the
-        // RISING edge of asc_irq, cleared ONLY by the guest's reg-$03 W1C
-        // (below) — never auto-cleared when the line drops. The old level
-        // model made a clear-then-wait-for-edge protocol MISS short pulses
-        // entirely (the flag vanished with the line), which is the shape of
-        // the warm boot's quiet chime-phase spin: polling IFR bit 4 forever
-        // in ROM with zero pseudovia writes. Level bits (SCSI, slot summary)
-        // stay level — see the LBMacTwo note below.
-        asc_irq_d <= asc_irq;
-        if (!asc_irq_d && asc_irq)
-            ifr[4] <= 1'b1;
+        // ASC = LEVEL, per MAME v8_pseudovia_device::asc_irq_w: bit 4 follows
+        // the ASC line, and the reg-$03 W1C below leaves it alone. (This was
+        // an edge latch, from the generic RBV pseudovia_device, to stop a
+        // warm-boot ROM poll of IFR bit 4 missing short ASC pulses; the ASC
+        // now holds its line as the V8 does, so there are no short pulses.
+        // The latch lost interrupts: once acked, it needed a new edge that a
+        // line held high by an un-polled FIFO never made, and Sound Manager
+        // playback stalled.)
+        ifr[4] <= asc_irq;
 
         // SCSI flags are LEVEL-driven — NEVER edge-latch these here. The
         // LBMacTwo round-3 HW test proved an edge model deadlocks: the
@@ -261,7 +259,7 @@ always @(posedge clk_sys) begin
                             // SETTING bit 1 instead of clearing it, so any ROM ack with the
                             // 6522-style "1 bits clear" convention would re-arm the IRQ on
                             // every write and the CPU would loop in the ISR.
-                            ifr <= ifr & ~(data_in & 8'h7F);
+                            ifr <= ifr & ~(data_in & 8'h6F);  // bit 4 (ASC) is a level: W1C is a NOP (MAME v8_pseudovia)
                             `ifdef VERBOSE_TRACE
                             $display("PVIA: WRITE IFR ACK %02x (clearing bits) @%0t", data_in & 8'h7F, $time);
                             `endif
@@ -382,7 +380,7 @@ always @(posedge clk_sys) begin
                             // behavior is identical. Previous code dropped the write entirely
                             // (just $display) which meant the ROM's compat-mode IRQ ack was
                             // a no-op and the IFR bit stayed set.
-                            ifr <= ifr & ~(data_in & 8'h7F);
+                            ifr <= ifr & ~(data_in & 8'h6F);  // bit 4 (ASC) is a level: W1C is a NOP (MAME v8_pseudovia)
                             `ifdef VERBOSE_TRACE
                             $display("PVIA COMPAT: WRITE IFR ACK %02x @%0t", data_in & 8'h7F, $time);
                             `endif
