@@ -5,6 +5,9 @@
 		"name": "Macintosh LC",
 		"author": "Dani Sarfati",
 		"version": "1.2.1",
+		"release_date": "2026-12-11",
+		"description": "Apple Macintosh LC (1990) with colour, sound, hard disks of any size, floppies and a CD-ROM drive with CD audio. Runs System 7 from disk images on the SD card. Needs a Mac LC ROM.",
+		"url": "https://github.com/danifunker/MacLC_GameBub",
 		"license": "GPL-3.0-or-later"
 	},
 	"bitstreams": [

@@ -164,6 +164,13 @@ To publish a build, zip `core.json`, `files.json`, `settings.json`,
 `LICENSE.txt` and the `.bit` under `cores/danifunker.MacLC/` (never the ROM),
 plus `scripts/merge_cue.py` as `tools/merge_cue.py`, as
 `releases/MacLC_GameBub_<yyyymmdd>.zip`.
+Before building a release, set `version` and `release_date` in
+`metadata/core.json`. Publish it as a GitHub release (not a draft or
+pre-release) with that zip attached: the
+[Game Bub core directory](https://github.com/gamebub/core-directory) picks up
+the newest release on its own and checks `core.json` (`metadata.id` matching
+the folder, `version`, top-level `min_firmware`, `description` up to 256
+bytes, `url` up to 128 bytes).
 
 ## 3. Put it on the Game Bub
 
