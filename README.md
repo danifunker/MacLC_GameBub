@@ -4,12 +4,11 @@ A port of the [MiSTer Macintosh LC core](https://github.com/danifunker/MacLC_MiS
 [Game Bub](https://gamebub.net/), using the Game Bub Core Framework
 (v1.1.0, in `framework/` as a git submodule — never edited here).
 
-**Status: early alpha.** Release 0.1.0 runs on a Game Bub rev 4: it boots
-System 7.1 from a floppy or a hard disk image, with colour, the startup
-chime and sound. Version 1.0.0 (this branch) moves to framework v1.1.0,
-which reads and writes the disk images on the card as the Mac uses them,
-so hard disks can be any size. That part is verified in simulation only,
-not yet on hardware.
+**Status: early alpha.** Release 1.2.1 runs on a Game Bub rev 4: it boots
+System 7.1 from a floppy or a hard disk image of any size, with colour, the
+startup chime and sound, and reads CD-ROM images (`.cue`/`.bin`, `.iso`)
+with CD audio. It uses framework v1.1.0, which reads and writes the disk
+images on the card as the Mac uses them.
 See [Limits](#limits) for what the framework and firmware still rule out. See [docs/PORT_PLAN.md](docs/PORT_PLAN.md) for the
 details and [docs/BUILDING.md](docs/BUILDING.md) to build it yourself.
 
