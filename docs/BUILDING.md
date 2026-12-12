@@ -12,6 +12,43 @@ Three machines are involved:
 Intel/Altera chips. Game Bub uses a Xilinx Artix-7, so it needs Vivado where
 MiSTer and the Pocket needed Quartus.
 
+## Source layout
+
+| Path | What |
+|---|---|
+| `framework/` | Game Bub framework (submodule, pinned) |
+| `chisel/src/MacLC.scala` | Declares the framework interfaces the core uses |
+| `rtl/gamebub/` | Game Bub platform layer: host protocol, block devices, VRAM in SRAM, video, input, clocks, constraints |
+| `rtl/maclc/` | The Mac itself, **imported** from the MiSTer core by `scripts/import_maclc.py`; never edit by hand |
+| `metadata/` | `core.json`, `files.json`, `settings.json` for the SD card |
+| `releases/` | Built cores, ready to unzip onto the SD card |
+| `sim/` | Verilator testbenches (`tb_gamebub.sv` boots the core; `tb_blockdev.sv` checks the on-demand disks), a model of the MCU's file commands, Xilinx primitive stubs, Verilog CPU for simulation |
+| `scripts/` | `import_maclc.py`, `lint.sh`, `ppm2png.py`, `merge_cue.py` (joins a multi-`.bin` CD rip); `debug/` has the JTAG/ILA tooling |
+
+## Quick start
+
+```bash
+git submodule update --init
+scripts/lint.sh                         # Verilator lint, any OS
+sim/run_blockdev_tb.sh                  # on-demand disk checks, seconds
+sim/run_tb.sh +frames=450 +dump=50      # boot in simulation (sim_out/)
+./mill root.buildCore --target gamebub_rev4   # bitstream; needs Vivado (Linux/WSL)
+```
+
+## Licences of the parts
+
+**GPL-3.0-or-later** (see [LICENSE](../LICENSE)). The machine RTL comes from the
+MiSTer Macintosh LC core, based on Sorgelig's MacPlus core and Plus Too. Its
+files are GPL-2.0-or-later and GPL-3.0-or-later, and the TG68K CPU is
+LGPL-3.0-or-later, so the core as a whole is GPL-3.0-or-later. The Game Bub
+framework is used unmodified, under CERN-OHL-W-2.0; since v1.1.0 its
+licence (`framework/LICENSE`) also offers GPL-2.0-or-later.
+The release bitstreams contain both; their source is this repository and
+the pinned framework submodule.
+
+Apple's ROMs and system software are not covered by this license and are not
+included.
+
 ---
 
 ## 1. Set up Vivado on WSL2 (one time)

@@ -1,119 +1,136 @@
 # Macintosh LC for Game Bub
 
-A port of the [MiSTer Macintosh LC core](https://github.com/danifunker/MacLC_MiSTer) to
-[Game Bub](https://gamebub.net/), using the Game Bub Core Framework
-(v1.1.0, in `framework/` as a git submodule — never edited here).
+An FPGA core for the [Game Bub](https://gamebub.net/) that recreates the
+**Apple Macintosh LC** (1990). It runs System 7 and classic Mac games and
+software from disk images on the Game Bub's microSD card.
 
-**Status: early alpha.** Release 1.2.1 runs on a Game Bub rev 4: it boots
-System 7.1 from a floppy or a hard disk image of any size, with colour, the
-startup chime and sound, and reads CD-ROM images (`.cue`/`.bin`, `.iso`)
-with CD audio. It uses framework v1.1.0, which reads and writes the disk
-images on the card as the Mac uses them.
-See [Limits](#limits) for what the framework and firmware still rule out. See [docs/PORT_PLAN.md](docs/PORT_PLAN.md) for the
-details and [docs/BUILDING.md](docs/BUILDING.md) to build it yourself.
+It is a port of the [MiSTer Macintosh LC core](https://github.com/danifunker/MacLC_MiSTer),
+which grew out of Sorgelig's MacPlus core and the Plus Too project.
 
-## Try it
+## Features
 
-You need:
-* a **Game Bub rev 4** with firmware **v1.1.0 or later** (`core.json` says
-  so; older firmware cannot serve the disks on demand);
-* a **FAT32 microSD card with an MBR** partition table;
-* a **Mac LC ROM** (512 KiB, the same file as MiSTer's `boot0.rom`). It is
-  Apple's copyrighted code and is not included;
-* disk images (`.hda` hard disk, `.dsk` floppy).
+- **68020 CPU**, the V8 video/sound chip and the Egret system controller of a
+  real Mac LC
+- **Hard disks of any size**, up to the 4 GB limit of a FAT32 file
+- **Floppy disks**: 800K and 1.44 MB, raw or DiskCopy 4.2 images
+- **CD-ROM drive** with **CD audio**: `.cue`/`.bin` and `.iso` images
+- **Colour display** at 512×384, like Apple's 12" RGB monitor
+- **Sound**, including the startup chime and CD audio
+- **2 MB or 10 MB** of memory
+- **Saves your work**: changes to disk images are written to the card as the
+  Mac makes them
 
-1. Unzip the newest `releases/MacLC_GameBub_*.zip` at the root of the card.
-   It creates `/cores/danifunker.MacLC/`.
-2. Copy your ROM into that folder as `MacLC.rom`.
-3. Put disk images anywhere on the card (a `mac/` folder works).
-4. Start "Macintosh LC" from the Game Bub menu. It asks for a hard disk
-   first, then a floppy, then a CD. A bootable floppy boots before the hard
-   disk.
+## What you need
 
-Disks:
-* **Hard disk** (`.hda`/`.img`/`.vhd`): any size up to FAT32's 4 GiB file
-  limit. The firmware insists on a hard disk, so for floppy-only use pick
-  any small placeholder image.
-* **Floppy** (`.dsk`/`.image`, raw or DiskCopy 4.2): up to 1.44 MB. Turn on
-  **Floppy Writes** in the settings before the Mac writes to it.
-* **CD-ROM** (SCSI ID 3, read-only): pick the `.cue` or the `.bin` of a
-  cue/bin set, or a plain `.iso`/`.toast`. Audio tracks play through the
-  Mac (CD audio). The `.cue` and its `.bin` must sit in the same folder
-  with the same name (`Game.cue` + `Game.bin`), because the firmware can
-  only open files named after the one you picked. A rip that keeps each
-  track in its own `.bin` (Redump style) must first be joined on a
-  computer: `python3 tools/merge_cue.py "Game.cue"`. A lone `.bin` without
-  a cue works as one data track. The Mac needs Apple's CD-ROM software
-  (Apple CD-ROM, Foreign File Access, Audio CD Access) to use it. Using the
-  hard disk while an audio track plays may make the music skip: the Game
-  Bub keeps only one disk file open at a time.
-* Disk writes go to the card **as the Mac makes them**, and are flushed once
-  the disks have been idle for a quarter of a second. PRAM (the Mac's
-  settings and clock) is still saved only when you exit the core normally,
-  to `MacLC.nvr` in the core's folder; every disk shares it.
-* Apple HD SC Setup refuses the emulated drive. Format new disks with Lido,
-  or start from a prepared image.
+- A **Game Bub rev 4** with firmware **1.1.0 or later**
+- A **microSD card** formatted FAT32
+- A **Macintosh LC ROM** file (512 KB, checksum `$350EACF0`, the same file
+  MiSTer calls `boot0.rom`). The ROM is copyrighted by Apple and is not
+  included.
+- A bootable **disk image**, for example a System 7.1 hard disk
 
-Controls:
+## Installation
+
+1. Download the latest zip from the
+   [Releases](https://github.com/danifunker/MacLC_GameBub/releases) page.
+2. Unzip it at the root of the SD card. This creates
+   `cores/danifunker.MacLC/`.
+3. Copy your ROM into that folder and name it `MacLC.rom`.
+4. Copy your disk images anywhere on the card, for example a `mac/` folder.
+5. On the Game Bub, start **Macintosh LC**.
+
+When the core starts it asks for a hard disk, then a floppy, then a CD.
+Pick the ones you want; a bootable floppy starts before the hard disk.
+
+## Disk images
+
+| Drive | File types | Notes |
+|---|---|---|
+| Hard disk | `.hda`, `.img`, `.vhd` | SCSI ID 0. Read and write. |
+| Floppy | `.dsk`, `.image` | Turn on **Floppy Writes** before the Mac writes to a floppy. |
+| CD-ROM | `.cue`, `.bin`, `.iso`, `.toast` | SCSI ID 3. Read only. |
+
+**CD-ROMs**
+- Keep the `.cue` and `.bin` together in one folder with the same name
+  (`Game.cue` and `Game.bin`), and pick the `.cue`.
+- Some rips keep every track in its own `.bin`. Join them on a computer
+  first with the script in the zip: `python3 tools/merge_cue.py "Game.cue"`.
+- A `.bin` on its own works as a data disc, without CD audio.
+- The Mac needs Apple's CD-ROM software installed: Apple CD-ROM, Foreign File
+  Access and Audio CD Access.
+
+**New hard disks**: Apple HD SC Setup doesn't accept the emulated drive.
+Format new disks with Lido, or start from a ready-made image.
+
+## Controls
+
+The Game Bub has no keyboard or mouse, so the buttons stand in for them.
+Press **Select** to switch between mouse mode and keyboard mode.
 
 | Button | Mouse mode | Keyboard mode |
 |---|---|---|
-| D-pad | move the pointer (hold to accelerate) | arrow keys |
-| A | mouse button | Return |
-| B / X / Y | Space / Shift / N | same |
-| L / R | Escape / Option | same |
-| Start | Command | same |
-| Select | switch mouse ↔ keyboard mode | |
+| D-pad | Move the pointer (hold to speed up) | Arrow keys |
+| A | Mouse button | Return |
+| B | Space | Space |
+| X | Shift | Shift |
+| Y | N | N |
+| L | Escape | Escape |
+| R | Option | Option |
+| Start | Command | Command |
+| Select | Switch to keyboard mode | Switch to mouse mode |
 
-Settings: memory (2 or 10 MB, applied on restart), start in mouse or
-keyboard mode, Floppy Writes, Restart Mac, Interrupt (MacsBug), Reset PRAM.
+## Settings
 
-## Limits
-
-These come from the framework (v1.1.0) and firmware, not from the FPGA:
-* The disks are chosen when the core starts; there are no disk swaps while
-  the Mac runs.
-* Video is 512×384 (the 12" RGB monitor) at 9 bits per pixel, dithered,
-  because the framework frame buffer lives in block RAM.
-* No keyboard or mouse: the 12 buttons are mapped as above.
-* No clock from the host: the Mac's date resets unless PRAM was saved.
-
-[docs/FRAMEWORK_ISSUES.md](docs/FRAMEWORK_ISSUES.md) lists these and the bugs
-found along the way, written to be filed upstream.
-
-## Layout
-
-| Path | What |
+| Setting | What it does |
 |---|---|
-| `framework/` | Game Bub framework (submodule, pinned) |
-| `chisel/src/MacLC.scala` | Declares the framework interfaces the core uses |
-| `rtl/gamebub/` | Game Bub platform layer: host protocol, block devices, VRAM in SRAM, video, input, clocks, constraints |
-| `rtl/maclc/` | The Mac itself, **imported** from the MiSTer core by `scripts/import_maclc.py`; never edit by hand |
-| `metadata/` | `core.json`, `files.json`, `settings.json` for the SD card |
-| `releases/` | Built cores, ready to unzip onto the SD card |
-| `sim/` | Verilator testbenches (`tb_gamebub.sv` boots the core; `tb_blockdev.sv` checks the on-demand disks), a model of the MCU's file commands, Xilinx primitive stubs, Verilog CPU for simulation |
-| `scripts/` | `import_maclc.py`, `lint.sh`, `ppm2png.py`, `merge_cue.py` (joins a multi-`.bin` CD rip); `debug/` has the JTAG/ILA tooling |
+| Memory | 2 MB or 10 MB. Takes effect when the Mac restarts. |
+| Start In | Start in mouse mode or keyboard mode. |
+| Floppy Writes | Let the Mac write to floppy images. Off by default. |
+| Restart Mac | Restart the Mac, like its reset button. |
+| Interrupt (MacsBug) | Press the Mac's interrupt switch, for debuggers. |
+| Reset PRAM | Clear the Mac's settings memory and restart. |
 
-## Quick start (developers)
+## Saving
 
-```bash
-git submodule update --init
-scripts/lint.sh                         # Verilator lint, any OS
-sim/run_blockdev_tb.sh                  # on-demand disk checks, seconds
-sim/run_tb.sh +frames=450 +dump=50      # boot in simulation (sim_out/)
-./mill root.buildCore --target gamebub_rev4   # bitstream; needs Vivado (Linux/WSL)
-```
+- **Disks** are saved as you go: the core writes changes to the image on
+  the card shortly after the Mac makes them.
+- **PRAM** holds the Mac's settings, such as the startup disk, volume and
+  colours. It is kept in `MacLC.nvr` in the core's folder, shared by all
+  your disks, and is saved **when you exit the core** from the Game Bub
+  menu. If you switch the Game Bub off without exiting, recent settings
+  changes are lost.
+- Before you exit, choose **Special → Shut Down** on the Mac, as you would
+  on a real one.
+
+## Known limitations
+
+- You can't change disks while the Mac is running; they are picked when the
+  core starts.
+- The Mac's clock starts at the date the core was built each time you start
+  it. The Game Bub doesn't pass the real time to cores, so set the date by
+  hand if a program needs it.
+- The Game Bub reads one disk file at a time, so CD music can skip while the
+  Mac is using the hard disk.
+- The display is fixed at 512×384.
+
+## Building from source
+
+See [docs/BUILDING.md](docs/BUILDING.md).
+
+## Credits
+
+- [MiSTer Macintosh LC core](https://github.com/danifunker/MacLC_MiSTer),
+  the Mac LC this core runs
+- Sorgelig's [MacPlus core](https://github.com/MiSTer-devel/MacPlus_MiSTer)
+  and Steve Chamberlin's [Plus Too](http://www.bigmessowires.com/plus-too/),
+  which it builds on
+- The TG68K CPU core by Tobias Gubener
+- The [Game Bub](https://gamebub.net/) and its core framework by Eli Lipsitz
+- [MAME](https://www.mamedev.org/), the reference for how the LC's chips
+  behave
 
 ## License
 
-**GPL-3.0-or-later** (see [LICENSE](LICENSE)). The machine RTL comes from the
-MiSTer Macintosh LC core, based on Sorgelig's MacPlus core and Plus Too. Its
-files are GPL-2.0-or-later and GPL-3.0-or-later, and the TG68K CPU is
-LGPL-3.0-or-later, so the core as a whole is GPL-3.0-or-later. The Game Bub
-framework is used unmodified, under CERN-OHL-W-2.0; since v1.1.0 its
-licence (`framework/LICENSE`) also offers GPL-2.0-or-later.
-The release bitstreams contain both; their source is this repository and
-the pinned framework submodule.
-
-Apple's ROMs and system software are not covered by this license and are not
-included.
+GPL-3.0-or-later; see [LICENSE](LICENSE). The Game Bub framework inside the
+bitstream is CERN-OHL-W-2.0. Apple's ROMs and system software are not
+covered by this license and are not included.
